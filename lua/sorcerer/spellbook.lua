@@ -1,6 +1,7 @@
 -- spellbook's language server: `spellbook lsp`, the sorcerer suite's generators and rules. The
 -- server shows each open hole of a generated file as a mark (a diagnostic) on save and open, and
--- runs the four commands `:Spellbook new` asks with Neovim's own pickers.
+-- answers the commands of `:Spellbook new`: its window (spellbook_window.lua) or, on a narrow
+-- screen, the chain of Neovim's own pickers here.
 -- spellbook is attached to every buffer under the project root, so it sees each file opened or
 -- saved; one client a project root (Neovim reuses a client with the same name and root). The
 -- root is the nearest `.sorcerer/` upward, else the nearest `.git`, the server's own order.
@@ -99,6 +100,9 @@ local function command(client, name, arguments, handler)
     handler(without_nulls(reply))
   end)
 end
+
+-- the window asks the server through the same door
+M.command = command
 
 local function say(text, level)
   vim.notify(text, level or vim.log.levels.INFO)
@@ -253,7 +257,7 @@ local function finish(client, reply, fixed)
   local first = reply.first
   local conjure = conjure_for(client)
   local function end_text()
-    return M.end_text(reply, fixed, fixed and not fixed.sync and not_shown(client.config.root_dir, reply.changed) or {})
+    return M.end_text(reply, fixed, fixed and not fixed.sync and not_shown(client.config.root_dir, reply.changed) or {}, reply.unsaved)
   end
   local function end_line()
     local n = holes_to_fill(reply.holes)
@@ -301,16 +305,18 @@ local function finish(client, reply, fixed)
   end))
 end
 
--- The first part of the end line: what was written, or after a fix (FIXED = { rule, file }) what
+-- The first part of the end line: what a generation wrote and changed (naming the changed files
+-- left UNSAVED, whose buffers had edits of yours), or after a fix (FIXED = { rule, file }) what
 -- it fixed, changed (naming at most three changed files in HIDDEN, which no window shows) and
 -- wrote; a sync (FIXED.sync) what it synced.
--- Example: `spellbook: wrote 2 files`; `spellbook: synced 1 file`;
+-- Example: `spellbook: wrote 2 files`; `spellbook: wrote 26 files · changed 10 files · app.rs has
+-- unsaved edits: save it to build`; `spellbook: synced 1 file`;
 -- `spellbook: fixed commands-use-ports in close_table.py · changed 2 files · close_table__test.py
 -- not shown, unsaved · wrote 4 files`.
-function M.end_text(reply, fixed, hidden)
+function M.end_text(reply, fixed, hidden, unsaved)
   local function files(n) return ("%d %s"):format(n, n == 1 and "file" or "files") end
   if fixed and fixed.sync then return ("spellbook: synced %s"):format(files(#(reply.changed or {}))) end
-  if not fixed then return ("spellbook: wrote %s"):format(files(#reply.written)) end
+  if not fixed then return M.generation_text(reply, unsaved or {}) end
   local text = ("spellbook: fixed %s in %s · changed %s"):format(fixed.rule, vim.fs.basename(fixed.file), files(#(reply.changed or {})))
   hidden = hidden or {}
   if #hidden > 0 then
@@ -322,20 +328,98 @@ function M.end_text(reply, fixed, hidden)
   return text
 end
 
--- Apply PLAN. A plan with changed files makes the server send `workspace/applyEdit` before it
--- answers; Neovim's own handler for it lands the edit (one undo step per buffer, the buffers left
--- modified), so nothing here waits on it or replaces it. FIXED: see finish.
+-- What a generation's end line says: the files written and changed, and the changed files left
+-- with unsaved edits of yours (UNSAVED, paths), which the build does not see until you save them.
+-- Example: `spellbook: wrote 2 files`; `spellbook: changed 2 files · a.py has unsaved edits: save
+-- it to build`; two such files are `a.py, b.py have unsaved edits: save them to build`.
+function M.generation_text(reply, unsaved)
+  local function files(n) return ("%d %s"):format(n, n == 1 and "file" or "files") end
+  local written, changed = #(reply.written or {}), #(reply.changed or {})
+  local parts = {}
+  if written > 0 or changed == 0 then table.insert(parts, "wrote " .. files(written)) end
+  if changed > 0 then table.insert(parts, "changed " .. files(changed)) end
+  local text = "spellbook: " .. table.concat(parts, " · ")
+  if #unsaved == 0 then return text end
+  local names = table.concat(vim.tbl_map(vim.fs.basename, unsaved), ", ")
+  return text .. (#unsaved == 1 and " · %s has unsaved edits: save it to build" or " · %s have unsaved edits: save them to build"):format(names)
+end
+
+-- The buffer of PATH (from ROOT), or nil when none is loaded.
+local function loaded_buffer(root, path)
+  local buf = vim.fn.bufnr(vim.fs.joinpath(root, path))
+  if buf == -1 or not vim.api.nvim_buf_is_loaded(buf) then return nil end
+  return buf
+end
+
+-- Which of PLAN's changed files have unsaved edits in a buffer now, before the apply lands in
+-- them: `{ [path] = true }`. A file with no buffer, or a clean one, is not named.
+local function unsaved_before(root, plan)
+  local unsaved = {}
+  for _, file in ipairs(plan.files or {}) do
+    local buf = file.status == "changed" and loaded_buffer(root, file.path)
+    if buf and vim.bo[buf].modified then unsaved[file.path] = true end
+  end
+  return unsaved
+end
+
+-- Save the buffers a generation's edit landed in (REPLY's `changed` the server did not write to
+-- disk itself, `saved_to_disk`) that had no unsaved edits before it (UNSAVED, from
+-- unsaved_before), so the project builds at once. Returns the changed files left unsaved: the
+-- ones with edits of yours, and any whose write failed.
+-- Example: `changed = { "src/app.rs", "src/mod.rs" }`, `saved_to_disk = { "src/mod.rs" }`, app.rs
+-- clean before: app.rs is written, `{}` is returned; app.rs dirty before: `{ "src/app.rs" }`.
+local function save_landed(root, reply, unsaved)
+  local on_disk = {}
+  for _, path in ipairs(reply.saved_to_disk or {}) do on_disk[path] = true end
+  local left = {}
+  for _, path in ipairs(reply.changed or {}) do
+    local buf = not on_disk[path] and loaded_buffer(root, path)
+    if buf and vim.bo[buf].modified then
+      local saved = not unsaved[path] and pcall(vim.api.nvim_buf_call, buf, function() vim.cmd("silent write") end)
+      if not saved then table.insert(left, path) end
+    end
+  end
+  return left
+end
+
+-- Apply PLAN. A plan with changed files open in the editor makes the server send
+-- `workspace/applyEdit` before it answers; Neovim's own handler for it lands the edit (one undo
+-- step per buffer, the buffers left modified), so nothing here waits on it or replaces it. After
+-- a generation (no FIXED) the buffers it landed in are saved when they were clean before, as the
+-- server wrote the changed files no buffer holds: the project builds at once. A fix's and a
+-- sync's buffers stay modified, for you to look at. FIXED: see finish.
 local function apply(client, plan, fixed)
+  local root = client.config.root_dir
+  local unsaved = unsaved_before(root, plan)
   command(client, "spellbook.apply", { plan.id }, function(reply)
     if reply.stop then return say(reply.stop, vim.log.levels.WARN) end
     if reply.refused and reply.refused ~= vim.NIL then
       say(("spellbook: %s was not written: %s"):format(reply.refused.path, reply.refused.why), vim.log.levels.WARN)
     end
+    if not fixed then reply.unsaved = save_landed(root, reply, unsaved) end
     finish(client, reply, fixed)
   end)
 end
 
--- `:Spellbook new [generator] [input=value…]`: pick, answer, preview the plan, apply.
+-- Apply a generation's PLAN from CLIENT: the window's Enter (spellbook_window.lua).
+function M.apply_generation(client, plan)
+  apply(client, plan)
+end
+
+-- the narrowest screen the window opens on; a narrower one gets the prompt chain
+M.window_columns = 110
+
+-- True when `:Spellbook new` opens the window: `spellbook.window` is on, the screen is at least
+-- 110 columns wide, and CLIENT's server describes forms (`spellbook.form`, sorcerer 0.9).
+local function window_opens(client)
+  if opts and opts.window == false then return false end
+  if vim.o.columns < M.window_columns then return false end
+  local provider = (client.server_capabilities or {}).executeCommandProvider or {}
+  return vim.tbl_contains(provider.commands or {}, "spellbook.form")
+end
+
+-- `:Spellbook new [generator] [input=value…]`: the window (spellbook_window.lua), or on a narrow
+-- screen the prompt chain: pick, answer, preview the plan, apply.
 function M.new(args)
   local client = client_here()
   if not client then
@@ -345,6 +429,9 @@ function M.new(args)
   for _, arg in ipairs(args) do
     local name, value = arg:match("^([%w_%-]+)=(.*)$")
     if name then given[name] = value else named = arg end
+  end
+  if window_opens(client) then
+    return require("sorcerer.spellbook_window").open(client, { generator = named, given = given })
   end
   command(client, "spellbook.generators", {}, function(generators)
     local function with(generator)

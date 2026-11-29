@@ -229,9 +229,41 @@ line. It is off by default, calls no model and needs no key. Install it as you d
 require("sorcerer").setup({ spellbook = { enabled = true } })
 ```
 
-`:Spellbook new [generator] [input=value…]` picks the generator and asks each input with
-`vim.ui.select` and `vim.ui.input` (so your picker plugin shows them), shows the plan in a float
-(`<CR>` applies, `q` cancels), writes the files, opens the first one on its first hole and marks
+`:Spellbook new [generator] [input=value…]` opens **the spellbook window**: three floats side by
+side, the generators, the form and the plan, and a key line under them.
+
+- **Generators.** The project's generators, the ones you applied lately in this project first
+  (kept in `stdpath("state")/sorcerer/recent.json`, a sort order only). Type on the `>` line to
+  narrow them (`<C-n>`/`<C-p>` or the arrows move the `▸`), `<CR>` picks one. Naming the
+  generator skips this.
+- **The form**, as spellbook describes it (sorcerer 0.9's `spellbook.form`): one line per input,
+  its label left and its value right, the focused input's help under the form. The control comes
+  from the input's type. A text value is typed in place: `i` after it, `c` over it, `<Esc>` or
+  `<CR>` keeps it. A menu (`i`) opens `vim.ui.select`; when it takes a new name its last item is
+  `new…`, and a new value shows `new · will be created`. A list is a row editor: one line per
+  row, a column per part; `a` adds a row and asks its first part, `i` on a part edits it (a menu
+  part picks, a part with suggestions offers them, then free text), `dd` removes a row and
+  `<Space>` toggles its `?` (`[x]` optional). The rows are the input's comma text
+  (`title:text,notes:text?`), the same value as `fields="…"` on the command line. A default that
+  reads an earlier input (`plural` from `model`) shows `follows model` and changes with it until
+  you type over it; `input=value` words you gave count as typed. `<Tab>`/`<S-Tab>` move between
+  the inputs.
+- **The plan**, made again 250 ms after each change: each file as `+ path (N lines)` or `~ path
+  (+3 −1)` and the holes to fill. While an input has a problem (a required one empty, a row cut
+  mid-type) or the plan stops, the preview shows that sentence instead, and `<CR>` says it
+  rather than applying.
+
+`<CR>` applies, `<C-o>` opens the plan in the full review float (every new file's text, every
+hunk) to apply from there, `<Esc>` or `q` closes. On a screen under 110 columns, with
+`spellbook.window = false`, or with a spellbook older than 0.9, `:Spellbook new` asks each input
+with `vim.ui.select` and `vim.ui.input` instead (so your picker plugin shows them) and shows the
+plan in that float (`<CR>` applies, `q` cancels).
+
+The apply writes the new files and every changed file you do not have open; a changed file you
+have open gets the edit in its buffer (one `u` takes it back), and the plugin saves it when it
+had no unsaved edits before, so the project builds at once. A buffer with edits of yours is left
+as it is and named: `spellbook: wrote 26 files · changed 10 files · app.rs has unsaved edits:
+save it to build`. Then it opens the first new file on its first hole and marks
 every hole (an Information diagnostic, source `spellbook`; `]d` walks them). The marks follow the
 file on disk: save a file with a placeholder replaced and its mark goes. When conjure is on, a
 hole's line already offers **Conjure here**, and the end line says `<leader>mn to conjure the
@@ -284,6 +316,7 @@ buffer-local map you had on those keys is put back at the end. No session runs w
 | `spellbook.cmd` | `{ "spellbook", "lsp" }` | the program, if not on your PATH |
 | `spellbook.conjure_holes` | `false` | conjure the first hole after `:Spellbook new` |
 | `spellbook.hole_keys` | `{ next = "<Tab>", prev = "<S-Tab>" }` | the keys between holes after `:Spellbook new`; `false` = no session |
+| `spellbook.window` | `true` | `:Spellbook new` opens the window on a screen of 110 columns or more; `false` = the pickers, one input at a time |
 | `fixes_first` | `true` | the code-action menu lists each server's quick fixes together (preferred first, servers with a preferred fix first), then the rest; `false` = Neovim's order |
 
 The project must be trusted (`spellbook trust`) when its own config runs code.
