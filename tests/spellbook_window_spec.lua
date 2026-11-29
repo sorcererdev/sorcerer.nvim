@@ -1,0 +1,367 @@
+-- The spellbook window: generators, the form the server describes (`spellbook.form`) and the
+-- live plan, in three floats; the prompt chain when the screen is narrow or the window is off.
+local sorcerer = require("sorcerer")
+local S = dofile("tests/support/spellbook.lua")
+local window = require("sorcerer.spellbook_window")
+
+local COMMANDS = "spellbook.generators,spellbook.choices,spellbook.plan,spellbook.apply,spellbook.form"
+
+local function generator(id, name, summary)
+  return { id = id, name = name, summary = summary, inputs = {} }
+end
+
+local generators = {
+  generator("crud", "CRUD", "A table, its model and its pages"),
+  generator("command", "Command", "A command of a service"),
+  generator("page", "Page", "A page"),
+  generator("shape", "Shape", "A table of a feature"),
+}
+
+-- the form of `shape` as the server describes it (the reply of Task 6, cut down)
+local function shape_form(over)
+  local inputs = {
+    { name = "feature", label = "Feature", help = "The feature it belongs to", control = "menu",
+      choices = { "accounts", "billing" }, allow_new = true, new = false, value = "billing",
+      default_uses = {}, optional = false, problem = vim.NIL },
+    { name = "model", label = "Model", help = "One thing the table holds", control = "text",
+      value = "task", default_uses = {}, optional = false, problem = vim.NIL },
+    { name = "plural", label = "Plural", help = "The table's name", control = "text",
+      value = "tasks", default_uses = { "model" }, optional = false, problem = vim.NIL },
+    { name = "fields", label = "Fields", help = "The columns, name:kind", control = "rows", flag = "optional",
+      parts = {
+        { name = "name", label = "Name", help = vim.NIL, control = "text", required = true },
+        { name = "kind", label = "Kind", help = vim.NIL, control = "menu", choices = { "int", "text" }, required = true },
+        { name = "extra", label = "Extra", help = "unique, or for a ref the table it points to", control = "text",
+          suggest = { "unique", "accounts" }, required = false },
+      },
+      items = { { parts = { name = "title", kind = "text", extra = "" }, optional = false } },
+      value = "title:text", default_uses = {}, optional = false, problem = vim.NIL },
+  }
+  for _, input in ipairs(inputs) do
+    for key, value in pairs((over or {})[input.name] or {}) do input[key] = value end
+  end
+  return { inputs = inputs }
+end
+
+local plan = {
+  id = "pl42", generator = "shape", inputs = {}, holes = {},
+  files = { { path = "src/billing/tasks.py", status = "new", text = "x = 1\n", lines = 1 } },
+}
+
+-- the pane buffer of the window named NAME (generators, form, preview), or nil
+local function pane(name)
+  for _, win in ipairs(S.floats()) do
+    local buf = vim.api.nvim_win_get_buf(win)
+    if vim.b[buf].spellbook_pane == name then return buf, win end
+  end
+end
+
+-- the lines of BUF as seen: each line with its end-of-line virtual text
+local function seen(buf)
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
+    for _, chunk in ipairs(mark[4].virt_text or {}) do
+      lines[mark[2] + 1] = lines[mark[2] + 1] .. chunk[1]
+    end
+  end
+  return lines
+end
+
+-- the first line of BUF (1-based) that holds TEXT
+local function line_of(buf, text)
+  for i, line in ipairs(seen(buf)) do
+    if line:find(text, 1, true) then return i, line end
+  end
+end
+
+-- the generator ids the list pane shows, in order
+local function listed()
+  local ids = {}
+  for i, line in ipairs(vim.api.nvim_buf_get_lines((pane("generators")), 0, -1, false)) do
+    if i > 1 then table.insert(ids, (line:gsub("^▸", ""):match("^%s*(%S+)"))) end
+  end
+  return ids
+end
+
+local function feed(keys)
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), "xt", false)
+end
+
+describe("sorcerer.spellbook_window", function()
+  local root, log, messages, notify, recent
+
+  before_each(function()
+    S.stop_all()
+    S.close_floats()
+    vim.cmd("silent! %bwipeout!")
+    vim.o.columns, vim.o.lines = 160, 40
+    log = vim.fn.tempname()
+    vim.env.FAKE_LSP_LOG = log
+    vim.env.FAKE_LSP_NAME = "spellbook"
+    vim.env.FAKE_LSP_COMMANDS = COMMANDS
+    window.debounce_ms = 20
+    recent = vim.fn.tempname()
+    require("sorcerer.spellbook_recent").file = recent
+    root = S.project()
+    messages, notify = {}, vim.notify
+    vim.notify = function(msg) table.insert(messages, msg) end
+  end)
+
+  after_each(function()
+    vim.notify = notify
+    vim.env.FAKE_LSP_NAME = nil
+    vim.env.FAKE_LSP_REPLIES = nil
+    vim.env.FAKE_LSP_COMMANDS = nil
+    window.close()
+    S.close_floats()
+  end)
+
+  local function start(commands, files, setup)
+    S.replies(vim.tbl_extend("force", { ["spellbook.generators"] = generators, ["spellbook.plan"] = plan }, commands or {}), files)
+    sorcerer.setup({ scry = { enabled = false },
+      spellbook = vim.tbl_extend("force", { enabled = true, cmd = { S.fake, "lsp" } }, setup or {}) })
+    vim.cmd.edit(root .. "/src/b.py")
+    S.wait(function() return #S.clients() == 1 and S.clients()[1].initialized end)
+  end
+
+  -- `:Spellbook new ARGS`, then wait until the form shows a line holding TEXT
+  local function open_form(args, text)
+    vim.cmd("Spellbook new " .. args)
+    S.wait(function() local buf = pane("form"); return buf and line_of(buf, text) ~= nil end)
+    return pane("form")
+  end
+
+  it("window_lists_generators_recent_first", function()
+    vim.fn.writefile({ vim.json.encode({ [root] = { "page", "shape" } }) }, recent)
+    start({ ["spellbook.form"] = shape_form() })
+    vim.cmd("Spellbook new")
+    S.wait(function() return pane("generators") ~= nil and #listed() == 4 end)
+    assert.same({ "page", "shape", "crud", "command" }, listed())
+    assert.equals("> ", vim.api.nvim_buf_get_lines((pane("generators")), 0, 1, false)[1])
+    -- typing narrows the list
+    local buf = pane("generators")
+    vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "> cr" })
+    vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+    assert.same({ "crud" }, listed())
+    -- Enter picks it: the form is asked for, with the current file as here
+    S.press(buf, "<CR>")
+    S.wait(function() return #S.logged(log, "spellbook.form") == 1 end)
+    local asked = S.logged(log, "spellbook.form")[1]
+    assert.equals("crud", asked[1])
+    assert.is_nil(next(asked[2]))
+    assert.equals("src/b.py", asked[3])
+  end)
+
+  it("window_form_draws_controls_from_reply", function()
+    start({ ["spellbook.form"] = shape_form() })
+    local form = open_form("shape", "Fields")
+    local _, feature = line_of(form, "Feature")
+    assert.truthy(feature:find("billing", 1, true))
+    local _, plural = line_of(form, "Plural")
+    assert.truthy(plural:find("tasks", 1, true))
+    assert.truthy(plural:find("follows model", 1, true))
+    local _, header = line_of(form, "Fields")
+    for _, label in ipairs({ "Name", "Kind", "Extra", "?" }) do assert.truthy(header:find(label, 1, true), label) end
+    local _, row = line_of(form, "title")
+    assert.truthy(row:find("text", 1, true))
+    assert.truthy(row:find("[ ]", 1, true))
+    -- the focused input's help under the form
+    assert.truthy(line_of(form, "The feature it belongs to"))
+    -- the plan gets every value of the form, the ones it made up too
+    S.wait(function() return #S.logged(log, "spellbook.plan") == 1 end)
+    assert.same({ "shape", { feature = "billing", model = "task", plural = "tasks", fields = "title:text" } },
+      S.logged(log, "spellbook.plan")[1])
+    S.wait(function() return line_of((pane("preview")), "+ src/billing/tasks.py (1 lines)") ~= nil end)
+  end)
+
+  it("editing_model_updates_untouched_plural_but_not_an_edited_one", function()
+    local function reply(model, plural) return shape_form({ model = { value = model }, plural = { value = plural } }) end
+    start({ ["spellbook.form"] = reply("", "") }, { ["spellbook_form_by_given.json"] = {
+      { given = { model = "task" }, reply = reply("task", "tasks") },
+      { given = { model = "task", plural = "jobs" }, reply = reply("task", "jobs") },
+      { given = { model = "exercise", plural = "jobs" }, reply = reply("exercise", "jobs") },
+      { given = { model = "exercise" }, reply = reply("exercise", "exercises") },
+    } })
+    local form, win = open_form("shape", "Plural")
+    local function retype(label, text)
+      vim.api.nvim_set_current_win(win)
+      vim.api.nvim_win_set_cursor(win, { (line_of(form, label)), 0 })
+      feed("c" .. text .. "<Esc>")
+    end
+    local function last_given() local all = S.logged(log, "spellbook.form"); return all[#all][2] end
+    retype("Model", "task")
+    S.wait(function() return last_given().model == "task" end)
+    assert.is_nil(last_given().plural)
+    S.wait(function() return select(2, line_of(form, "Plural")):find("tasks", 1, true) ~= nil end)
+    retype("Plural", "jobs")
+    S.wait(function() return last_given().plural == "jobs" end)
+    retype("Model", "exercise")
+    S.wait(function() return last_given().model == "exercise" end)
+    assert.equals("jobs", last_given().plural)
+    vim.wait(100)
+    local _, plural = line_of(form, "Plural")
+    assert.truthy(plural:find("jobs", 1, true))
+    assert.falsy(plural:find("follows", 1, true))
+  end)
+
+  it("row_editor_add_remove_toggle_joins_text", function()
+    start({ ["spellbook.form"] = shape_form({ fields = { items = {}, value = "" } }) })
+    local form, win = open_form("shape", "Fields")
+    vim.api.nvim_set_current_win(win)
+    local function cursor_on(text, column_label)
+      local row = line_of(form, text)
+      local col = column_label and (select(2, line_of(form, "Fields")):find(column_label, 1, true) - 1) or 0
+      vim.api.nvim_win_set_cursor(win, { row, col })
+    end
+    local function add(name)
+      cursor_on("Fields")
+      S.pickers({ name, 2 }) -- the name typed, then the kind: text
+      S.press(form, "a")
+      cursor_on(name, "Kind")
+      S.press(form, "i")
+    end
+    add("title")
+    add("notes")
+    S.press(form, "<Space>")
+    add("junk")
+    cursor_on("junk")
+    S.press(form, "dd")
+    assert.is_nil(line_of(form, "junk"))
+    assert.truthy(select(2, line_of(form, "title")):find("[ ]", 1, true))
+    assert.truthy(select(2, line_of(form, "notes")):find("[x]", 1, true))
+    S.wait(function()
+      local all = S.logged(log, "spellbook.form")
+      return all[#all][2].fields == "title:text,notes:text?"
+    end)
+  end)
+
+  it("a row edit keeps the half-typed item and the items after it", function()
+    local problem = "`fields`: `name:te`: `te` is not a kind (one of: int, text)"
+    start({ ["spellbook.form"] = shape_form({ fields = {
+      value = "title:text,name:te,notes:text", problem = problem,
+      items = { { parts = { name = "title", kind = "text", extra = "" }, optional = false } },
+    } }) })
+    local form, win = open_form("shape", "Fields")
+    vim.api.nvim_set_current_win(win)
+    vim.api.nvim_win_set_cursor(win, { (line_of(form, "title")), 0 })
+    S.press(form, "<Space>")
+    S.wait(function()
+      local all = S.logged(log, "spellbook.form")
+      return all[#all][2].fields ~= nil
+    end)
+    local all = S.logged(log, "spellbook.form")
+    assert.equals("title:text?,name:te,notes:text", all[#all][2].fields)
+  end)
+
+  it("(none) on an optional input is sent as empty, so its default does not come back", function()
+    local optional = { feature = { optional = true } }
+    start({ ["spellbook.form"] = shape_form(optional) }, { ["spellbook_form_by_given.json"] = {
+      { given = { feature = "" }, reply = shape_form({ feature = { optional = true, value = "" } }) },
+    } })
+    local form, win = open_form("shape", "Feature")
+    S.wait(function() return #S.logged(log, "spellbook.plan") == 1 end)
+    vim.api.nvim_set_current_win(win)
+    vim.api.nvim_win_set_cursor(win, { (line_of(form, "Feature")), 0 })
+    S.pickers({ 1 }) -- (none)
+    S.press(form, "i")
+    S.wait(function() return #S.logged(log, "spellbook.plan") == 2 end)
+    local forms = S.logged(log, "spellbook.form")
+    assert.same({ feature = "" }, forms[#forms][2])
+    assert.equals("", S.logged(log, "spellbook.plan")[2][2].feature)
+  end)
+
+  it("a long label (a prompt used as one) is cut, so the value stays in view", function()
+    local long = "The model, a singular noun in snake_case (workout, weigh_in)"
+    start({ ["spellbook.form"] = shape_form({ model = { label = long } }) })
+    local form = open_form("shape", "Fields")
+    local _, model = line_of(form, "The model")
+    assert.truthy(model:find("^The model, a sing…%s+task"))
+    assert.truthy(select(2, line_of(form, "Plural")):find("^Plural%s+tasks"))
+  end)
+
+  it("new_feature_shows_will_be_created", function()
+    start({ ["spellbook.form"] = shape_form() }, { ["spellbook_form_by_given.json"] = {
+      { given = { feature = "projects" }, reply = shape_form({ feature = { value = "projects", new = true } }) },
+    } })
+    local form, win = open_form("shape", "Feature")
+    vim.api.nvim_set_current_win(win)
+    vim.api.nvim_win_set_cursor(win, { (line_of(form, "Feature")), 0 })
+    local asked = S.pickers({ 3, "projects" }) -- accounts, billing, new…
+    S.press(form, "i")
+    assert.same({ "accounts", "billing", "new…" }, asked.select[1].items)
+    S.wait(function() return line_of(form, "new · will be created") ~= nil end)
+    assert.truthy(select(2, line_of(form, "Feature")):find("projects", 1, true))
+  end)
+
+  it("enter_with_a_problem_does_not_apply", function()
+    local problem = "`fields`: `name:te`: `te` is not a kind (one of: int, text)"
+    start({ ["spellbook.form"] = shape_form({ fields = { value = "name:te", items = {}, problem = problem } }) })
+    local form = open_form("shape", "Fields")
+    S.wait(function() return line_of((pane("preview")), problem) ~= nil end)
+    S.press(form, "<CR>")
+    S.wait(function() return #messages > 0 end)
+    assert.same({ problem }, messages)
+    vim.wait(100)
+    assert.equals(0, #S.logged(log, "spellbook.plan"))
+    assert.equals(0, #S.logged(log, "spellbook.apply"))
+    assert.truthy(pane("form"))
+  end)
+
+  it("an edit after an Enter that waits for the preview disarms that Enter", function()
+    start({ ["spellbook.form"] = shape_form(), ["spellbook.apply"] = {
+      written = { "src/billing/tasks.py" }, skipped = {}, holes = {}, first = vim.NIL, stops = {} } })
+    local form, win = open_form("shape", "Fields")
+    S.wait(function() return #S.logged(log, "spellbook.plan") == 1 end)
+    vim.api.nvim_set_current_win(win)
+    vim.api.nvim_win_set_cursor(win, { (line_of(form, "title")), 0 })
+    -- an edit, Enter before its preview comes, then another edit before that reply
+    S.press(form, "<Space>")
+    S.press(form, "<CR>")
+    S.press(form, "<Space>")
+    S.wait(function() return #S.logged(log, "spellbook.plan") >= 2 end)
+    vim.wait(200)
+    assert.equals(0, #S.logged(log, "spellbook.apply"))
+    assert.truthy(pane("form"))
+  end)
+
+  it("enter applies the plan, closes the window and remembers the generator", function()
+    start({ ["spellbook.form"] = shape_form(), ["spellbook.apply"] = {
+      written = { "src/billing/tasks.py" }, skipped = {}, holes = {}, first = vim.NIL, stops = {} } })
+    local form = open_form("shape", "Fields")
+    S.wait(function() return line_of((pane("preview")), "src/billing/tasks.py") ~= nil end)
+    S.press(form, "<CR>")
+    S.wait(function() return #S.logged(log, "spellbook.apply") == 1 end)
+    assert.same({ "pl42" }, S.logged(log, "spellbook.apply")[1])
+    S.wait(function() return #messages > 0 end)
+    assert.equals("spellbook: wrote 1 file", messages[#messages])
+    assert.is_nil(pane("form"))
+    assert.same({ "shape" }, vim.json.decode(table.concat(vim.fn.readfile(recent), "\n"))[root])
+  end)
+
+  it("an apply the server stops does not move the generator up the recent list", function()
+    start({ ["spellbook.form"] = shape_form(), ["spellbook.apply"] = { stop = "app.py changed since the plan" } })
+    local form = open_form("shape", "Fields")
+    S.wait(function() return line_of((pane("preview")), "src/billing/tasks.py") ~= nil end)
+    S.press(form, "<CR>")
+    S.wait(function() return #messages > 0 end)
+    assert.equals("app.py changed since the plan", messages[#messages])
+    assert.equals(0, vim.fn.filereadable(recent))
+  end)
+
+  it("narrow_screen_falls_back_to_prompts", function()
+    start()
+    vim.o.columns = 100
+    local asked = S.pickers({ false })
+    vim.cmd("Spellbook new")
+    S.wait(function() return #asked.select == 1 end)
+    assert.equals("Generator", asked.select[1].prompt)
+    assert.is_nil(pane("generators"))
+    -- and so does `spellbook.window = false` on a wide one
+    vim.o.columns = 160
+    sorcerer.setup({ scry = { enabled = false }, spellbook = { enabled = true, cmd = { S.fake, "lsp" }, window = false } })
+    asked = S.pickers({ false })
+    vim.cmd("Spellbook new")
+    S.wait(function() return #asked.select == 1 end)
+    assert.is_nil(pane("generators"))
+  end)
+end)

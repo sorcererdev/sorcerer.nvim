@@ -134,12 +134,12 @@ function M.title(plan, settled)
   return " " .. table.concat(parts, " · ") .. " · <CR> apply · q cancel "
 end
 
--- Show PLAN in a float. ON_APPLY runs on <CR>; both keys close the float first. SETTLED names
--- the inputs a fix's finding gave, for the title.
-function M.show(plan, on_apply, settled)
+-- Put PLAN's lines in BUF, coloured: each new file as its language, its holes lit, the diff
+-- lines of a changed file. What BUF held before is replaced. Returns the number of lines.
+function M.draw(buf, plan)
   local lines, lit, sections, diff = M.lines(plan)
-  local buf = vim.api.nvim_create_buf(false, true)
-  vim.bo[buf].bufhidden = "wipe"
+  vim.bo[buf].modifiable = true
+  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   M.highlight(buf, sections)
   for row, place_text in pairs(lit) do light_hole(buf, row, place_text) end
@@ -147,8 +147,17 @@ function M.show(plan, on_apply, settled)
     vim.api.nvim_buf_set_extmark(buf, ns, row, 0, { line_hl_group = group, priority = 90 })
   end
   vim.bo[buf].modifiable = false
+  return #lines
+end
+
+-- Show PLAN in a float. ON_APPLY runs on <CR>; both keys close the float first. SETTLED names
+-- the inputs a fix's finding gave, for the title.
+function M.show(plan, on_apply, settled)
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = "wipe"
+  local count = M.draw(buf, plan)
   local width = math.min(100, math.max(40, vim.o.columns - 6))
-  local height = math.max(3, math.min(#lines, vim.o.lines - 6))
+  local height = math.max(3, math.min(count, vim.o.lines - 6))
   local win = vim.api.nvim_open_win(buf, true, {
     relative = "editor",
     style = "minimal",

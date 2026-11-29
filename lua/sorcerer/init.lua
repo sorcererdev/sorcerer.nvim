@@ -37,6 +37,9 @@ M.defaults = {
     hole_keys = { next = "<Tab>", prev = "<S-Tab>" },
     -- how a hole and a rule finding look in the margin; false gives Neovim's own display back
     signs = { hole = "◇", rule = "≡" },
+    -- `:Spellbook new` opens one window (generators, form, live plan) on a screen of 110 columns
+    -- or more; false, or a narrower screen, asks with Neovim's pickers one input at a time
+    window = true,
   },
   -- the grey `⟳ … working` text at the end of a line a server works on: its `⟳` spins (one
   -- 90 ms timer while anything is drawn); false keeps it still
