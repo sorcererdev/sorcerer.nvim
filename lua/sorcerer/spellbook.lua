@@ -120,12 +120,17 @@ local function client_here()
 end
 
 -- Ask the value of INPUT (the generator's input table); DONE(value) with nil for a cancel.
--- CHOICES are the values of an enum, already known.
+-- CHOICES are the values of an enum, already known. An enum that takes new names
+-- (`allow_new`) offers `new…` after its choices, which asks the name; with no choices yet it
+-- asks the name straight away.
 local function ask_value(input, choices, done)
+  if choices and input.allow_new and #choices == 0 then choices = nil end
   if choices then
     local items = vim.list_extend(input.optional and { "(skip)" } or {}, choices)
+    if input.allow_new then table.insert(items, "new…") end
     vim.ui.select(items, { prompt = input.prompt }, function(item)
       if item == "(skip)" then item = "" end
+      if item == "new…" then return ask_value(input, nil, done) end
       done(item)
     end)
   else
@@ -156,7 +161,8 @@ local function ask_inputs(client, generator, given, done, only)
     if input.type ~= "enum" then return ask_value(input, nil, take) end
     command(client, "spellbook.choices", { generator.id, values, input.name }, function(reply)
       if reply.stop then return say(reply.stop, vim.log.levels.WARN) end
-      if #reply.choices == 1 and not input.optional then return take(reply.choices[1]) end
+      -- one choice is taken, unless the input may be given a new name instead
+      if #reply.choices == 1 and not input.optional and not input.allow_new then return take(reply.choices[1]) end
       ask_value(input, reply.choices, take)
     end)
   end
@@ -344,11 +350,15 @@ function M.generation_text(reply, unsaved)
   return text .. (#unsaved == 1 and " · %s has unsaved edits: save it to build" or " · %s have unsaved edits: save them to build"):format(names)
 end
 
--- The buffer of PATH (from ROOT), or nil when none is loaded.
+-- The buffer of PATH (from ROOT), or nil when none is loaded. Names are compared whole:
+-- `vim.fn.bufnr` would read the path as a pattern (`app/[slug]/page.tsx`) or match a longer name.
 local function loaded_buffer(root, path)
-  local buf = vim.fn.bufnr(vim.fs.joinpath(root, path))
-  if buf == -1 or not vim.api.nvim_buf_is_loaded(buf) then return nil end
-  return buf
+  local full = vim.fs.normalize(vim.fs.joinpath(root, path))
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(buf) and vim.fs.normalize(vim.api.nvim_buf_get_name(buf)) == full then
+      return buf
+    end
+  end
 end
 
 -- Which of PLAN's changed files have unsaved edits in a buffer now, before the apply lands in
@@ -388,11 +398,12 @@ end
 -- a generation (no FIXED) the buffers it landed in are saved when they were clean before, as the
 -- server wrote the changed files no buffer holds: the project builds at once. A fix's and a
 -- sync's buffers stay modified, for you to look at. FIXED: see finish.
-local function apply(client, plan, fixed)
+local function apply(client, plan, fixed, applied)
   local root = client.config.root_dir
   local unsaved = unsaved_before(root, plan)
   command(client, "spellbook.apply", { plan.id }, function(reply)
     if reply.stop then return say(reply.stop, vim.log.levels.WARN) end
+    if applied then applied() end
     if reply.refused and reply.refused ~= vim.NIL then
       say(("spellbook: %s was not written: %s"):format(reply.refused.path, reply.refused.why), vim.log.levels.WARN)
     end
@@ -401,9 +412,10 @@ local function apply(client, plan, fixed)
   end)
 end
 
--- Apply a generation's PLAN from CLIENT: the window's Enter (spellbook_window.lua).
-function M.apply_generation(client, plan)
-  apply(client, plan)
+-- Apply a generation's PLAN from CLIENT: the window's Enter (spellbook_window.lua). APPLIED()
+-- runs once the server applied it (not on a stop).
+function M.apply_generation(client, plan, applied)
+  apply(client, plan, nil, applied)
 end
 
 -- the narrowest screen the window opens on; a narrower one gets the prompt chain

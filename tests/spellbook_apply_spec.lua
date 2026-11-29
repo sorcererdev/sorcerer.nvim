@@ -95,4 +95,43 @@ describe("sorcerer.spellbook apply", function()
     assert.same({ "def f(x):", "    pass", "" }, vim.fn.readfile(root .. "/src/a.py"))
     assert.equals("spellbook: changed 2 files · a.py has unsaved edits: save it to build", messages[#messages])
   end)
+
+  it("an edit whose second document moved on is refused, and no buffer is touched", function()
+    start()
+    local a = vim.fn.bufnr(root .. "/src/a.py")
+    local b = vim.fn.bufnr(root .. "/src/b.py")
+    local client = S.clients()[1]
+    vim.api.nvim_buf_set_lines(b, 0, -1, false, { "x = 2" }) -- b.py moves on from the version planned
+    local versions = vim.lsp.util.buf_versions
+    local line = { range = { start = { line = 0, character = 0 }, ["end"] = { line = 0, character = 0 } }, newText = "# x\n" }
+    local edit = { documentChanges = {
+      { textDocument = { uri = vim.uri_from_bufnr(a), version = versions[a] }, edits = { line } },
+      { textDocument = { uri = vim.uri_from_bufnr(b), version = versions[b] - 1 }, edits = { line } },
+    } }
+    local reply = vim.lsp.handlers["workspace/applyEdit"](nil, { label = "spellbook: command", edit = edit },
+      { client_id = client.id, method = "workspace/applyEdit" })
+    assert.is_false(reply.applied)
+    assert.same({ "def f(x):", "    pass", "" }, vim.api.nvim_buf_get_lines(a, 0, -1, false))
+    assert.same({ "x = 2" }, vim.api.nvim_buf_get_lines(b, 0, -1, false))
+  end)
+
+  it("a changed path read as a pattern does not find another file's buffer", function()
+    local bracket = { id = "pl02", generator = "command", inputs = {}, holes = {},
+      files = { { path = "src/[ax].py", status = "changed", text = "", lines = 1, added = 1, removed = 0, hunks = {} } } }
+    S.replies({
+      ["spellbook.generators"] = generators,
+      ["spellbook.plan"] = bracket,
+      ["spellbook.apply"] = { written = {}, changed = { "src/[ax].py" }, saved_to_disk = {}, skipped = {},
+        refused = vim.NIL, holes = {}, first = vim.NIL, stops = {} },
+    })
+    sorcerer.setup({ scry = { enabled = false }, spellbook = { enabled = true, cmd = { S.fake, "lsp" } } })
+    vim.cmd.edit(root .. "/src/a.py")
+    local a = vim.fn.bufnr(root .. "/src/a.py")
+    vim.api.nvim_buf_set_lines(a, 0, 1, false, { "def g(x):" })
+    vim.cmd.edit(root .. "/src/b.py")
+    S.wait(function() return #S.clients() == 1 and S.clients()[1].initialized end)
+    apply_from_the_plan()
+    assert.equals("spellbook: changed 1 file", messages[#messages])
+    assert.is_true(vim.bo[a].modified)
+  end)
 end)

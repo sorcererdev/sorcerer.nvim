@@ -246,17 +246,21 @@ side, the generators, the form and the plan, and a key line under them.
   `<Space>` toggles its `?` (`[x]` optional). The rows are the input's comma text
   (`title:text,notes:text?`), the same value as `fields="…"` on the command line. A default that
   reads an earlier input (`plural` from `model`) shows `follows model` and changes with it until
-  you type over it; `input=value` words you gave count as typed. `<Tab>`/`<S-Tab>` move between
-  the inputs.
+  you type over it; `input=value` words you gave count as typed. An input you empty (or set to
+  `(none)`) is sent empty: an optional one stays empty over its default, a required one is
+  missing. A row edit while the text holds a half-typed item keeps that item and the ones after
+  it. `<Tab>`/`<S-Tab>` move between the inputs.
 - **The plan**, made again 250 ms after each change: each file as `+ path (N lines)` or `~ path
   (+3 −1)` and the holes to fill. While an input has a problem (a required one empty, a row cut
   mid-type) or the plan stops, the preview shows that sentence instead, and `<CR>` says it
-  rather than applying.
+  rather than applying. A `<CR>` that waits for the plan is dropped by any change you make
+  meanwhile.
 
 `<CR>` applies, `<C-o>` opens the plan in the full review float (every new file's text, every
 hunk) to apply from there, `<Esc>` or `q` closes. On a screen under 110 columns, with
 `spellbook.window = false`, or with a spellbook older than 0.9, `:Spellbook new` asks each input
-with `vim.ui.select` and `vim.ui.input` instead (so your picker plugin shows them) and shows the
+with `vim.ui.select` and `vim.ui.input` instead (so your picker plugin shows them; an enum that
+takes new names offers `new…`, or asks the name when there is no choice yet) and shows the
 plan in that float (`<CR>` applies, `q` cancels).
 
 The apply writes the new files and every changed file you do not have open; a changed file you

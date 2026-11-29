@@ -310,6 +310,33 @@ describe("sorcerer.spellbook :Spellbook new", function()
     assert.equals("booking", logged(log, "spellbook.plan")[2][2].service)
   end)
 
+  local crud = {
+    id = "crud", name = "Crud", summary = "A table",
+    inputs = {
+      { name = "feature", type = "enum", prompt = "The feature", label = "Feature", optional = false, allow_new = true },
+    },
+  }
+
+  it("an enum that takes new names offers new… and asks the name", function()
+    start({ ["spellbook.generators"] = { crud }, ["spellbook.choices_feature"] = { choices = { "accounts" } },
+      ["spellbook.plan"] = plan, ["spellbook.apply"] = applied })
+    local asked = pickers({ 2, "projects" })
+    vim.cmd("Spellbook new crud")
+    wait(function() return float() ~= nil end)
+    assert.same({ "accounts", "new…" }, asked.select[1].items)
+    assert.same({ "crud", { feature = "projects" } }, logged(log, "spellbook.plan")[1])
+  end)
+
+  it("an enum that takes new names and has no choices yet asks the name straight away", function()
+    start({ ["spellbook.generators"] = { crud }, ["spellbook.choices_feature"] = { choices = {} },
+      ["spellbook.plan"] = plan, ["spellbook.apply"] = applied })
+    local asked = pickers({ "projects" })
+    vim.cmd("Spellbook new crud")
+    wait(function() return float() ~= nil end)
+    assert.equals(0, #asked.select)
+    assert.same({ "crud", { feature = "projects" } }, logged(log, "spellbook.plan")[1])
+  end)
+
   it("a list input is asked as one line of text, its prompt giving the item syntax", function()
     local listing = {
       id = "listing", name = "Listing", summary = "A model and its fields",

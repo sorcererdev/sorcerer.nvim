@@ -9,21 +9,29 @@
 --   the model) and one you typed over keeps your text.
 -- - `rows`: a list input's rows once you edited them here, `{ { parts = { name = "title", kind =
 --   "text" }, optional = false }, … }`, which are joined into that input's text.
+-- - `unread`: a list input's items the server did not read into rows (a half-typed item and
+--   the ones after it), as typed, kept after the rows' text so a row edit does not drop them.
 local M = {}
 
 function M.new(given)
-  return { given = vim.deepcopy(given or {}), rows = {} }
+  return { given = vim.deepcopy(given or {}), rows = {}, unread = {} }
 end
 
 -- The inputs of REPLY to plan with: every value that is not empty, the ones the server filled
 -- itself too (a feature preselected from the current file, a default that reads another input),
--- which the plan would not otherwise know.
--- Example: feature `billing` (preselected), model `task`, plural `tasks` (its default), an empty
--- optional notes → `{ feature = "billing", model = "task", plural = "tasks" }`.
-function M.plan_inputs(reply)
+-- which the plan would not otherwise know; and every input FORM holds as edited to empty, so the
+-- plan does not fill its default again.
+-- Example: feature `billing` (preselected), model `task`, plural `tasks` (its default), an
+-- optional notes you set to (none) → `{ feature = "billing", model = "task", plural = "tasks",
+-- notes = "" }`.
+function M.plan_inputs(reply, form)
   local inputs = {}
   for _, input in ipairs(reply.inputs or {}) do
-    if (input.value or "") ~= "" then inputs[input.name] = input.value end
+    if (input.value or "") ~= "" then
+      inputs[input.name] = input.value
+    elseif form and form.given[input.name] == "" then
+      inputs[input.name] = ""
+    end
   end
   return inputs
 end
@@ -46,11 +54,10 @@ local function value_of(form, input)
   return form.given[input.name] or input.value or ""
 end
 
--- Set the input NAME to TEXT, as you edited it. Emptying an input gives it back to the server,
--- so its default applies again.
+-- Set the input NAME to TEXT, as you edited it. An input edited to empty is sent as empty: an
+-- optional one stays empty over its default or its only choice, a required one is missing.
 function M.set(form, name, text)
-  text = vim.trim(text or "")
-  if text == "" then form.given[name] = nil else form.given[name] = text end
+  form.given[name] = vim.trim(text or "")
 end
 
 -- The rows of the list INPUT: yours once you edited them, else the items the server read from
@@ -75,10 +82,23 @@ function M.joined(parts, items)
   return table.concat(texts, ",")
 end
 
--- Keep ITEMS as the list INPUT's rows; its text is their join.
+-- The items of the list INPUT's text the server did not read into rows: the server stops at a
+-- half-typed item, so it and every item after it, as typed. Items are separated by `,`.
+-- Example: `title:text,name:te,notes:text` with one item read → `{ "name:te", "notes:text" }`.
+local function unread_items(form, input)
+  local text = vim.trim(form.given[input.name] or input.value or "")
+  if text == "" then return {} end
+  local typed = vim.tbl_map(vim.trim, vim.split(text, ",", { plain = true }))
+  return vim.list_slice(typed, #(input.items or {}) + 1)
+end
+
+-- Keep ITEMS as the list INPUT's rows; its text is their join, then the items the server had
+-- not read when the rows were first edited.
 function M.set_items(form, input, items)
+  if not form.rows[input.name] then form.unread[input.name] = unread_items(form, input) end
   form.rows[input.name] = items
-  M.set(form, input.name, M.joined(input.parts, items))
+  local texts = vim.list_extend({ M.joined(input.parts, items) }, form.unread[input.name])
+  M.set(form, input.name, table.concat(vim.tbl_filter(function(t) return t ~= "" end, texts), ","))
 end
 
 -- ---- drawing ----

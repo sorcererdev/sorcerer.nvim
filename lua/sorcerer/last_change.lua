@@ -158,13 +158,46 @@ function M.undo()
   undo_in_buffers(change)
 end
 
--- Wrap Neovim's `workspace/applyEdit` handler once, so every edit a writer lands is remembered.
+-- The loaded buffer whose file is at URI, or nil. Names are compared whole: `vim.fn.bufnr`
+-- would read the path as a pattern.
+local function loaded_buffer_of(uri)
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(buf) and vim.api.nvim_buf_get_name(buf) ~= ""
+      and vim.uri_from_bufnr(buf) == uri then
+      return buf
+    end
+  end
+end
+
+-- The first document of EDIT tied to a version its open buffer has moved on from, or nil.
+-- Neovim checks only the first document's version, and on a mismatch skips that document yet
+-- still answers applied; a later one is applied at rows planned for older text. So every
+-- version is checked here, before any document is touched.
+-- Example: a.py at version 3 and b.py planned at 7 but now at 9 → b.py's identifier.
+function M.stale_document(edit)
+  for _, change in ipairs((edit or {}).documentChanges or {}) do
+    local document = change.textDocument
+    local version = document and document.version
+    if type(version) == "number" and version > 0 then
+      local buf = loaded_buffer_of(document.uri)
+      local now = buf and vim.lsp.util.buf_versions[buf]
+      if now and now ~= version then return document end
+    end
+  end
+end
+
+-- Wrap Neovim's `workspace/applyEdit` handler once, so every edit a writer lands is remembered,
+-- and an edit with any document that moved on is refused whole.
 function M.setup()
   if M.wrapped then return end
   local original = vim.lsp.handlers["workspace/applyEdit"]
   if not original then return end
   M.wrapped = true
   vim.lsp.handlers["workspace/applyEdit"] = function(err, result, ctx, config)
+    local stale = result and M.stale_document(result.edit)
+    if stale then
+      return { applied = false, failureReason = vim.uri_to_fname(stale.uri) .. " changed since the edit was made" }
+    end
     local reply = original(err, result, ctx, config)
     local client = ctx and vim.lsp.get_client_by_id(ctx.client_id)
     if client and result and (reply == nil or reply.applied ~= false) then M.record(client.name, result.edit) end

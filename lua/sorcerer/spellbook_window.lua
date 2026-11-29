@@ -502,9 +502,12 @@ end
 local refresh
 
 -- Something changed: ask the form and the plan again after the debounce, or NOW. A reply to an
--- earlier change is thrown away, so the preview is always of the latest form.
+-- earlier change is thrown away, so the preview is always of the latest form. An Enter still
+-- waiting for a preview is dropped: it was pressed for a form you have since changed, and the
+-- plan of the new one is yours to see first.
 changed = function(state, now)
   state.changes = state.changes + 1
+  state.waiting = nil
   state.timer:stop()
   if now then return refresh(state) end
   state.timer:start(M.debounce_ms, 0, vim.schedule_wrap(function() refresh(state) end))
@@ -546,7 +549,7 @@ refresh = function(state)
     draw_form(state)
     local problem = form.problem(reply)
     if problem then return show(state, asked, nil, problem) end
-    spellbook.command(state.client, "spellbook.plan", { id, as_object(form.plan_inputs(reply)) }, function(plan)
+    spellbook.command(state.client, "spellbook.plan", { id, as_object(form.plan_inputs(reply, state.form)) }, function(plan)
       if not still(state, asked) then return end
       if plan.stop then return show(state, asked, nil, plan.stop) end
       show(state, asked, plan, nil)
@@ -567,8 +570,7 @@ apply = function(state)
   if state.stop then return say(state.stop, vim.log.levels.WARN) end
   if not state.plan then return end
   M.close()
-  recent.remember(state.root, state.generator.id)
-  spellbook.apply_generation(state.client, state.plan)
+  spellbook.apply_generation(state.client, state.plan, function() recent.remember(state.root, state.generator.id) end)
 end
 
 -- C-o: the plan in the full review float (every new file's text, every hunk), applied from there.
@@ -577,8 +579,7 @@ full_review = function(state)
   if not state.plan then return end
   M.close()
   require("sorcerer.spellbook_plan").show(state.plan, function()
-    recent.remember(state.root, state.generator.id)
-    spellbook.apply_generation(state.client, state.plan)
+    spellbook.apply_generation(state.client, state.plan, function() recent.remember(state.root, state.generator.id) end)
   end)
 end
 

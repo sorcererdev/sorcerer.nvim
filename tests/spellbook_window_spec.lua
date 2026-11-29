@@ -235,6 +235,41 @@ describe("sorcerer.spellbook_window", function()
     end)
   end)
 
+  it("a row edit keeps the half-typed item and the items after it", function()
+    local problem = "`fields`: `name:te`: `te` is not a kind (one of: int, text)"
+    start({ ["spellbook.form"] = shape_form({ fields = {
+      value = "title:text,name:te,notes:text", problem = problem,
+      items = { { parts = { name = "title", kind = "text", extra = "" }, optional = false } },
+    } }) })
+    local form, win = open_form("shape", "Fields")
+    vim.api.nvim_set_current_win(win)
+    vim.api.nvim_win_set_cursor(win, { (line_of(form, "title")), 0 })
+    S.press(form, "<Space>")
+    S.wait(function()
+      local all = S.logged(log, "spellbook.form")
+      return all[#all][2].fields ~= nil
+    end)
+    local all = S.logged(log, "spellbook.form")
+    assert.equals("title:text?,name:te,notes:text", all[#all][2].fields)
+  end)
+
+  it("(none) on an optional input is sent as empty, so its default does not come back", function()
+    local optional = { feature = { optional = true } }
+    start({ ["spellbook.form"] = shape_form(optional) }, { ["spellbook_form_by_given.json"] = {
+      { given = { feature = "" }, reply = shape_form({ feature = { optional = true, value = "" } }) },
+    } })
+    local form, win = open_form("shape", "Feature")
+    S.wait(function() return #S.logged(log, "spellbook.plan") == 1 end)
+    vim.api.nvim_set_current_win(win)
+    vim.api.nvim_win_set_cursor(win, { (line_of(form, "Feature")), 0 })
+    S.pickers({ 1 }) -- (none)
+    S.press(form, "i")
+    S.wait(function() return #S.logged(log, "spellbook.plan") == 2 end)
+    local forms = S.logged(log, "spellbook.form")
+    assert.same({ feature = "" }, forms[#forms][2])
+    assert.equals("", S.logged(log, "spellbook.plan")[2][2].feature)
+  end)
+
   it("a long label (a prompt used as one) is cut, so the value stays in view", function()
     local long = "The model, a singular noun in snake_case (workout, weigh_in)"
     start({ ["spellbook.form"] = shape_form({ model = { label = long } }) })
@@ -272,6 +307,23 @@ describe("sorcerer.spellbook_window", function()
     assert.truthy(pane("form"))
   end)
 
+  it("an edit after an Enter that waits for the preview disarms that Enter", function()
+    start({ ["spellbook.form"] = shape_form(), ["spellbook.apply"] = {
+      written = { "src/billing/tasks.py" }, skipped = {}, holes = {}, first = vim.NIL, stops = {} } })
+    local form, win = open_form("shape", "Fields")
+    S.wait(function() return #S.logged(log, "spellbook.plan") == 1 end)
+    vim.api.nvim_set_current_win(win)
+    vim.api.nvim_win_set_cursor(win, { (line_of(form, "title")), 0 })
+    -- an edit, Enter before its preview comes, then another edit before that reply
+    S.press(form, "<Space>")
+    S.press(form, "<CR>")
+    S.press(form, "<Space>")
+    S.wait(function() return #S.logged(log, "spellbook.plan") >= 2 end)
+    vim.wait(200)
+    assert.equals(0, #S.logged(log, "spellbook.apply"))
+    assert.truthy(pane("form"))
+  end)
+
   it("enter applies the plan, closes the window and remembers the generator", function()
     start({ ["spellbook.form"] = shape_form(), ["spellbook.apply"] = {
       written = { "src/billing/tasks.py" }, skipped = {}, holes = {}, first = vim.NIL, stops = {} } })
@@ -284,6 +336,16 @@ describe("sorcerer.spellbook_window", function()
     assert.equals("spellbook: wrote 1 file", messages[#messages])
     assert.is_nil(pane("form"))
     assert.same({ "shape" }, vim.json.decode(table.concat(vim.fn.readfile(recent), "\n"))[root])
+  end)
+
+  it("an apply the server stops does not move the generator up the recent list", function()
+    start({ ["spellbook.form"] = shape_form(), ["spellbook.apply"] = { stop = "app.py changed since the plan" } })
+    local form = open_form("shape", "Fields")
+    S.wait(function() return line_of((pane("preview")), "src/billing/tasks.py") ~= nil end)
+    S.press(form, "<CR>")
+    S.wait(function() return #messages > 0 end)
+    assert.equals("app.py changed since the plan", messages[#messages])
+    assert.equals(0, vim.fn.filereadable(recent))
   end)
 
   it("narrow_screen_falls_back_to_prompts", function()
