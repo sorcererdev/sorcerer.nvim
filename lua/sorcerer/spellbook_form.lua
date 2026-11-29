@@ -83,6 +83,17 @@ end
 
 -- ---- drawing ----
 
+-- the widest a label is drawn; a longer one (an older pack's prompt, used as the label) is cut
+local LABEL_WIDTH = 18
+
+-- INPUT's label as drawn: at most 18 columns, a cut one ending in `…`.
+-- Example: `The model, a singular noun in snake_case` → `The model, a sing…`.
+local function label_of(input)
+  local label = input.label or input.name
+  if vim.fn.strdisplaywidth(label) <= LABEL_WIDTH then return label end
+  return vim.fn.strcharpart(label, 0, LABEL_WIDTH - 1) .. "…"
+end
+
 local function pad(text, width)
   return text .. string.rep(" ", math.max(0, width - vim.fn.strdisplaywidth(text)))
 end
@@ -130,8 +141,8 @@ local function row_line(indent, input, widths, item)
   return line .. (item.optional and "[x]" or "[ ]"), cells
 end
 
--- The lines of FORM over the server's REPLY: one line per input, its label left and its value
--- right; a list input is a header of its parts' labels, a line per row and an add line. Returns
+-- The lines of FORM over the server's REPLY: one line per input, its label left (cut at 18
+-- columns) and its value right; a list input is a header of its parts' labels, a line per row and an add line. Returns
 -- `{ lines, marks, places }`: `marks` the grey text after a line, `{ row = 0-based, chunks }`;
 -- `places[row]` (1-based) what a line is, `{ input, what = "input" | "item" | "add", item =
 -- index, cells, value_col }` (`value_col`: the byte where a text value starts).
@@ -143,7 +154,7 @@ end
 --             + add row (a)
 function M.layout(form, reply)
   local labels = 0
-  for _, input in ipairs(reply.inputs or {}) do labels = math.max(labels, vim.fn.strdisplaywidth(input.label or input.name)) end
+  for _, input in ipairs(reply.inputs or {}) do labels = math.max(labels, vim.fn.strdisplaywidth(label_of(input))) end
   local lines, marks, places = {}, {}, {}
   local function put(line, place, chunks)
     table.insert(lines, line)
@@ -151,7 +162,7 @@ function M.layout(form, reply)
     if chunks and #chunks > 0 then table.insert(marks, { row = #lines - 1, chunks = chunks }) end
   end
   for _, input in ipairs(reply.inputs or {}) do
-    local label = pad(input.label or input.name, labels + 2)
+    local label = pad(label_of(input), labels + 2)
     if input.control == "rows" then
       local items = M.items(form, input)
       local widths = column_widths(input, items)

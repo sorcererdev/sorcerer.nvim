@@ -235,6 +235,15 @@ describe("sorcerer.spellbook_window", function()
     end)
   end)
 
+  it("a long label (a prompt used as one) is cut, so the value stays in view", function()
+    local long = "The model, a singular noun in snake_case (workout, weigh_in)"
+    start({ ["spellbook.form"] = shape_form({ model = { label = long } }) })
+    local form = open_form("shape", "Fields")
+    local _, model = line_of(form, "The model")
+    assert.truthy(model:find("^The model, a sing…%s+task"))
+    assert.truthy(select(2, line_of(form, "Plural")):find("^Plural%s+tasks"))
+  end)
+
   it("new_feature_shows_will_be_created", function()
     start({ ["spellbook.form"] = shape_form() }, { ["spellbook_form_by_given.json"] = {
       { given = { feature = "projects" }, reply = shape_form({ feature = { value = "projects", new = true } }) },
