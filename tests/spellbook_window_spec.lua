@@ -704,7 +704,7 @@ describe("sorcerer.spellbook_window", function()
   local function column(address, name, shown, o)
     o = o or {}
     return { address = address, name = name, shown = shown, nullable = o.nullable == true, role = o.role or "field",
-      target = o.target or "", status = "rule" }
+      target = o.target or "", status = "rule", note = "rule", proposed = name }
   end
 
   local WEIGHT = "Workout.entries.sets.weight"
@@ -714,14 +714,14 @@ describe("sorcerer.spellbook_window", function()
   local function tables_input(o)
     o = o or {}
     local function table_row(address, name, columns, judgements)
-      return { address = address, name = name, status = "rule", columns = columns, judgements = judgements or {} }
+      return { address = address, name = name, proposed = name, status = "rule", note = "rule", columns = columns, judgements = judgements or {} }
     end
     local picked = (o.picks or {})[WEIGHT]
     local choice = picked or "inline"
     local judgement = { address = WEIGHT, field = "weight", type = "Weight", choice = choice,
       choices = { { value = "inline", label = "inline columns" }, { value = "table", label = "own table" } },
       status = picked and "chosen" or "not reviewed",
-      note = picked and ("chosen · " .. picked) or "default · not reviewed · alternative: own table" }
+      note = picked and "chosen" or "default · not reviewed · alternative: own table" }
     local rows = {
       table_row("Workout", "workouts", {
         column("Workout#id", "id", "TEXT", { role = "id" }),
@@ -744,7 +744,7 @@ describe("sorcerer.spellbook_window", function()
     for _, t in ipairs(rows) do
       for _, row in ipairs(vim.list_extend({ t }, t.columns)) do
         local name = (o.renames or {})[row.address]
-        if name then row.name, row.status = name, "renamed" end
+        if name then row.name, row.status, row.note = name, "renamed", "renamed" end
       end
     end
     local input = { name = "tables", label = "Tables", help = "The tables written for this aggregate.", control = "tables",
@@ -862,8 +862,8 @@ describe("sorcerer.spellbook_window", function()
     S.press(form, "<CR>")
     S.wait(function() return last_given().tables == pair end)
     assert.same({ "inline columns", "own table" }, asked.select[1].shown)
-    S.wait(function() return line_of(form, "chosen · inline") ~= nil end)
-    local row = line_of(form, "chosen · inline")
+    S.wait(function() return line_of(form, "chosen") ~= nil end)
+    local row = line_of(form, "chosen")
     assert.equals("DiagnosticHint", note_group(form, row))
     assert.is_nil(line_of(form, "not reviewed"))
   end)
@@ -928,5 +928,84 @@ describe("sorcerer.spellbook_window", function()
     vim.api.nvim_set_current_win(win)
     cursor_at(form, win, "weight_unit TEXT", "weight_unit")
     assert.equals("column:" .. WEIGHT .. ".unit", on())
+  end)
+
+  -- ---- the tables control against what the server really says ----
+  -- tests/fixtures/spellbook_tables/*.json are `spellbook.form` replies of the real server (sorcerer
+  -- persist-s3 603c843) for `persistence` over the sisyphus-like Workout model.
+
+  local function real(name)
+    return vim.json.decode(table.concat(vim.fn.readfile("tests/fixtures/spellbook_tables/" .. name .. ".json"), "\n"))
+  end
+
+  -- start the window on `persistence`, answering the form with the real reply named DEFAULT, and
+  -- with the one named by each `given` text of CASES (given text → fixture name)
+  local function open_real(default, cases)
+    local list = {}
+    for given, name in pairs(cases or {}) do table.insert(list, { given = { tables = given }, reply = real(name) }) end
+    start({ ["spellbook.generators"] = with_persistence, ["spellbook.form"] = real(default) },
+      #list > 0 and { ["spellbook_form_by_given.json"] = list } or nil)
+    return open_form("persistence", "Tables")
+  end
+
+  it("real_reply_is_drawn_with_the_servers_notes", function()
+    local form = open_real("plain")
+    local text = table.concat(seen(form), "\n")
+    assert.truthy(text:find("workouts%s+id ref · owner_id user → users"), text)
+    assert.truthy(text:find("notes text NULL", 1, true))
+    local _, weight = line_of(form, "weight  ")
+    assert.truthy(weight:find("weight%s+inline columns ▾%s+default · not reviewed · alternative: own table"), weight)
+    assert.truthy(text:find("workouts.workout.toml", 1, true))
+  end)
+
+  it("a_rename_from_the_record_is_put_back_by_sending_the_proposed_name", function()
+    local reps = "Workout.entries.sets.reps"
+    local form, win = open_real("record_plain", { [reps .. "=reps"] = "record_put_back" })
+    -- the record's rename, then the record's pick, are drawn with the server's notes
+    assert.truthy(line_of(form, "repetitions int"))
+    assert.truthy(line_of(form, "from the record"))
+    cursor_at(form, win, "repetitions int", "repetitions")
+    assert.equals("column:" .. reps, on())
+    -- `u` sends the proposed name as a pair: dropping nothing would keep the record's rename
+    S.press(form, "u")
+    S.wait(function() return last_given().tables == reps .. "=reps" end)
+    S.wait(function() return line_of(form, "reps int") ~= nil and not line_of(form, "repetitions int") end)
+    -- typing the proposed name over the record's does the same
+    S.stop_all()
+    S.close_floats()
+    form, win = open_real("record_plain", { [reps .. "=reps"] = "record_put_back" })
+    cursor_at(form, win, "repetitions int", "repetitions")
+    feed("creps<Esc>")
+    S.wait(function() return last_given().tables == reps .. "=reps" end)
+    -- and `u` on a row that has no pair and is not from the record does nothing
+    cursor_at(form, win, "id ref", "id")
+    local before = #S.logged(log, "spellbook.form")
+    S.press(form, "u")
+    vim.wait(100)
+    assert.same({}, vim.list_slice(S.logged(log, "spellbook.form"), before + 1))
+  end)
+
+  it("a_value_in_its_own_table_is_renamed_beside_its_choice", function()
+    local pick, own = WEIGHT .. "=table", WEIGHT .. "#table=set_weights"
+    local form, win = open_real("plain", {
+      [pick] = "pick_table", [pick .. "," .. own] = "pick_table_rename", [WEIGHT .. "=inline"] = "plain" })
+    cursor_at(form, win, "weight  ", "weight")
+    local asked = S.pickers({ 2 }) -- own table
+    S.press(form, "<CR>")
+    S.wait(function() return last_given().tables == pick end)
+    -- the inlined columns are gone and the table follows, named by the rule
+    S.wait(function() return line_of(form, "weights") ~= nil and not line_of(form, "weight_value") end)
+    assert.same({ "inline columns", "own table" }, asked.select[1].shown)
+    -- its name is its own stop, at `<field path>#table`; the choice's pair stays
+    cursor_at(form, win, "weights", "weights")
+    assert.equals("table:" .. WEIGHT .. "#table", on())
+    feed("cset_weights<Esc>")
+    S.wait(function() return last_given().tables == pick .. "," .. own end)
+    S.wait(function() return line_of(form, "set_weights") ~= nil end)
+    -- going back to inline columns drops the name of the table that is gone
+    cursor_at(form, win, "weight  ", "weight")
+    S.pickers({ 1 })
+    S.press(form, "<CR>")
+    S.wait(function() return last_given().tables == WEIGHT .. "=inline" end)
   end)
 end)

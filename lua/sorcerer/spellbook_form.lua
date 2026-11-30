@@ -388,9 +388,11 @@ end
 
 -- ---- a tables input ----
 --
--- The reply's `tables` are `{ address, name, status, columns, judgements }`; a column is `{
--- address, name, shown, nullable, role, target, status }`, a judgement `{ address, field, type,
--- choice, choices, status, note }`. What you changed is the input's text, a comma list of
+-- The reply's `tables` are `{ address, name, proposed, status, note, columns, judgements }`; a
+-- column is `{ address, name, proposed, shown, nullable, role, target, status, note }`, a judgement
+-- `{ address, field, type, choice, choices, status, note }`. `status` is `rule`, `not reviewed`,
+-- `chosen`, `renamed` or `from the record`. A value given its own table is a table row at
+-- `<field path>#table`, renamed apart from its judgement at `<field path>`. What you changed is the input's text, a comma list of
 -- `address=value` pairs (`Workout.entries=workout_entries`), kept in `form.given`.
 
 -- The pairs of the tables input's TEXT: `{ { address, value } … }`, in order; an item that is no
@@ -479,10 +481,32 @@ function M.proposed_name(form, input, address)
 end
 
 -- Set the name of the table or column at ADDRESS of the tables INPUT to TEXT: no pair when TEXT is
--- the proposed name (a rename back), the pair otherwise.
+-- the proposed name (a rename back), the pair otherwise. A row that is `from the record` is the
+-- exception: its rename is in the record, not in what you gave, so putting the proposed name back
+-- sends it as a pair (`Workout.entries.sets.reps=reps`) and the server shows the row as a rule.
 function M.rename(form, input, address, text)
   local proposed = M.proposed_name(form, input, address)
-  M.set_table_change(form, input, address, text ~= proposed and text or nil)
+  local row = M.table_row(input, address)
+  local from_record = row and row.status == "from the record" and M.table_value(form, input, address) == nil
+  M.set_table_change(form, input, address, (text ~= proposed or from_record) and text or nil)
+end
+
+-- Put the proposed name back on the table or column at ADDRESS of the tables INPUT, as `u` does:
+-- drop the pair you gave, or for a row `from the record` send the proposed name as a pair. Returns
+-- false when there is nothing to put back.
+function M.undo_rename(form, input, address)
+  local row = M.table_row(input, address)
+  if not row then return false end
+  if M.table_value(form, input, address) ~= nil then
+    M.set_table_change(form, input, address, nil)
+    return true
+  end
+  local proposed = M.proposed_name(form, input, address)
+  if row.status == "from the record" and proposed then
+    M.set_table_change(form, input, address, proposed)
+    return true
+  end
+  return false
 end
 
 -- The words after ROW in its line: its `note`, else its status when it is not a plain rule.
@@ -810,7 +834,10 @@ function M.choose_judgement(form, input, address, done)
   if not judgement then return end
   vim.ui.select(judgement.choices or {}, { prompt = judgement.field, format_item = choice_text }, function(choice)
     if choice == nil then return end
-    M.set_table_change(form, input, address, choice_value(choice))
+    local value = choice_value(choice)
+    -- the name given to the value's own table only means something while the choice is `table`
+    if value ~= "table" then M.set_table_change(form, input, address .. "#table", nil) end
+    M.set_table_change(form, input, address, value)
     done()
   end)
 end

@@ -689,10 +689,7 @@ local function undo_rename(state)
   local at = current_stop(state)
   if not at or (at.what ~= "table" and at.what ~= "column") then return end
   local input = form.input(state.reply, at.input)
-  local row = form.table_row(input, at.address)
-  if not row or (row.status ~= "renamed" and not form.table_value(state.form, input, at.address)) then return end
-  form.set_table_change(state.form, input, at.address, nil)
-  edited(state)
+  if form.undo_rename(state.form, input, at.address) then edited(state) end
 end
 
 -- `c`, `cc` or `S`: clear a text field or cell and start typing; on a menu or suggested cell, open it.
