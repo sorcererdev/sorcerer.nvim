@@ -114,12 +114,27 @@ local function shown(column, row)
   return row.flags[column.name] == true
 end
 
--- The text of COLUMN on ROW as drawn: a part's value, a flag's `[x]` or `[ ]`, nothing when the
--- column is not for this row.
+-- defined below, in reading order
+local menu_word
+
+-- The text of COLUMN on ROW as drawn: a part's value (a menu's as its label's word), a flag's
+-- `[x]` or `[ ]`, nothing when the column is not for this row.
 local function cell_text(column, row)
   if not shown(column, row) then return "" end
-  if column.kind == "part" then return row.parts[column.name] or "" end
+  if column.kind == "part" then return menu_word(column.part, row.parts[column.name] or "") end
   return row.flags[column.name] and "[x]" or "[ ]"
+end
+
+-- VALUE of the menu PART as the table shows it: its choice's label up to the `: `, else the
+-- value itself (a value that is no choice, a choice with no label, a part with no menu).
+-- Example: `ref`, labelled `reference: points to a row in another table` → `reference`.
+menu_word = function(part, value)
+  for _, choice in ipairs(part.choices or {}) do
+    if type(choice) == "table" and choice.value == value and M.present(choice.label) then
+      return (choice.label:match("^(.-): ") or choice.label)
+    end
+  end
+  return value
 end
 
 -- True when COLUMN on ROW still wants a value: a required part that applies and is empty.
@@ -186,15 +201,20 @@ function M.set_items(form, input, rows)
   M.set(form, input.name, table.concat(vim.tbl_filter(function(t) return t ~= "" end, texts), ","))
 end
 
--- The problem of row INDEX of the list INPUT in the latest reply, or nil. The reply's items are
--- the rows that have text, in order, so an empty row in between is not counted.
+-- The problem of row INDEX of the list INPUT in the latest reply, or nil. Before you edit the
+-- table its rows are the reply's items, one each, an empty item too (`a:text,,b:te`). Once you
+-- edit it, the reply's items are the rows that have text, in order, so an empty row in between
+-- is not counted.
 function M.row_problem(form, input, index)
-  local rows = M.items(form, input)
-  local item_index = 0
-  for i = 1, index do
-    if not M.is_empty(rows[i]) then item_index = item_index + 1 end
+  local item_index = index
+  if form.rows[input.name] then
+    local rows = form.rows[input.name]
+    if M.is_empty(rows[index]) then return nil end
+    item_index = 0
+    for i = 1, index do
+      if not M.is_empty(rows[i]) then item_index = item_index + 1 end
+    end
   end
-  if M.is_empty(rows[index]) then return nil end
   local item = (input.items or {})[item_index]
   return item and M.present(item.problem) and item.problem or nil
 end
@@ -508,15 +528,47 @@ function M.choose_part(form, input, index, part, done)
   end)
 end
 
--- Set part NAME of row INDEX of the list INPUT to TEXT. A part or flag that no longer applies
--- after the change (Points to when the kind becomes text) is cleared, since its cell is gone.
+-- The values the text PART suggests (`suggest`, the features the project has for Points to), as
+-- choices; empty when it suggests none.
+function M.suggestions(part)
+  return (part and part.control ~= "menu" and part.suggest) or {}
+end
+
+local OTHER = { value = nil, label = "other…" }
+
+-- Pick the value of the text PART for row INDEX of the list INPUT from its suggestions, or
+-- `other…`, which asks for any text (the value now its default). DONE() after a value; a cancel
+-- changes nothing.
+function M.choose_suggested(form, input, index, part, done)
+  local items = vim.list_extend(vim.deepcopy(M.suggestions(part)), { OTHER })
+  local label = part.label or part.name
+  vim.ui.select(items, { prompt = label, format_item = choice_text }, function(choice)
+    if choice == nil then return end
+    if choice ~= items[#items] then
+      M.set_part(form, input, index, part.name, choice_value(choice))
+      return done()
+    end
+    local now = (M.items(form, input)[index] or { parts = {} }).parts[part.name] or ""
+    vim.ui.input({ prompt = label .. ": ", default = now }, function(text)
+      if text == nil or vim.trim(text) == "" then return end
+      M.set_part(form, input, index, part.name, text)
+      done()
+    end)
+  end)
+end
+
+-- Set part NAME of row INDEX of the list INPUT to TEXT. A part or flag the change stops applying
+-- to (Points to when the kind becomes text) is cleared, since its cell is gone. One that did not
+-- apply before either is kept: it is drawn, with its problem, for you to clear.
 function M.set_part(form, input, index, name, text)
   local rows = vim.deepcopy(M.items(form, input))
   local row = rows[index]
   if not row then return end
+  local before = vim.deepcopy(row)
   row.parts[name] = vim.trim(text)
   for _, column in ipairs(M.columns(input)) do
-    if not applies(column.part or column.flag, row) then
+    local what = column.part or column.flag
+    if applies(what, before) and not applies(what, row) then
       if column.kind == "part" then row.parts[column.name] = "" else row.flags[column.name] = false end
     end
   end

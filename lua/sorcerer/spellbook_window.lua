@@ -1,20 +1,20 @@
 -- `:Spellbook new` as one window: the generators across the top, the form and the preview side
 -- by side under them, and a key line at the bottom.
 --
---   ╭ generators ───────────────────────────────────────────────────────────────────────────╮
---   │> cr                                                                                   │
---   │▸ crud       A whole resource from its fields: domain type, migration, …               │
---   ╰───────────────────────────────────────────────────────────────────────────────────────╯
---   ╭ CRUD ────────────────────────────────────────────╮╭ preview ───────────────────────────╮
---   │Feature    projects ▾  new · will be created      ││+ src/features/projects/…          │
---   │Model      project                                ││~ src/app.rs (+3 −0)                │
---   │Fields     Name   Kind  Points to  Unique  Optional││1 hole to fill                      │
---   │           title  text             [x]     [ ]    ││                                    │
---   │           owner  ref                      [ ]    ││                                    │
---   │           + add a field (a)                      ││                                    │
---   │                                                  ││                                    │
---   │Problem: Choose what "owner" points to.           ││                                    │
---   ╰──────────────────────────────────────────────────╯╰────────────────────────────────────╯
+--   ╭ generators ─────────────────────────────────────────────────────────────────────────────────╮
+--   │> cr                                                                                         │
+--   │▸ crud       A whole resource from its fields: domain type, migration, …                     │
+--   ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+--   ╭ CRUD ──────────────────────────────────────────────────╮╭ preview ───────────────────────────╮
+--   │Feature    projects ▾  new · will be created            ││+ src/features/projects/…          │
+--   │Model      project                                      ││~ src/app.rs (+3 −0)                │
+--   │Fields     Name   Kind       Points to  Unique  Optional││1 hole to fill                      │
+--   │           title  text                  [x]     [ ]     ││                                    │
+--   │           owner  reference                     [ ]     ││                                    │
+--   │           + add a field (a)                            ││                                    │
+--   │                                                        ││                                    │
+--   │Problem: Choose what "owner" points to.                 ││                                    │
+--   ╰────────────────────────────────────────────────────────╯╰────────────────────────────────────╯
 --    type to edit · Enter edit · c clear · Tab/h/l next cell · j/k row · … · C-s apply · Esc close
 --
 -- The top pane lists the project's generators, the ones you applied lately first
@@ -328,15 +328,17 @@ local function current_stop(state)
   return at
 end
 
--- What the stop AT is, to choose what a key does there: `text`, `menu`, `checkbox`, `add`, with
--- its input and (on a row) its column.
+-- What the stop AT is, to choose what a key does there: `text`, `menu`, `suggested` (a text cell
+-- with values to pick from, such as Points to), `checkbox`, `add`, with its input and (on a row)
+-- its column.
 local function kind_of(state, at)
   local input = form.input(state.reply, at.input)
   if at.what == "add" then return "add", input end
   if at.what == "input" then return input.control == "menu" and "menu" or "text", input end
   local column = form.column(input, at.column)
   if column.kind == "flag" then return "checkbox", input, column end
-  return column.part.control == "menu" and "menu" or "text", input, column
+  if column.part.control == "menu" then return "menu", input, column end
+  return #form.suggestions(column.part) > 0 and "suggested" or "text", input, column
 end
 
 -- Set BUF's lines from FIRST (0-based) on to LINES, keeping it read-only for you.
@@ -485,6 +487,8 @@ end
 -- the printable key you pressed, as its first character. FRESH marks the Name of a row just added.
 local function start_typing(state, at, how, first, fresh)
   local buf, win = state.bufs.form, state.wins.form
+  -- a picker that answers late may have left another window current
+  focus(state, "form")
   local line = vim.api.nvim_buf_get_lines(buf, at.row - 1, at.row, false)[1]
   local input = form.input(state.reply, at.input)
   local e = { row = at.row, at = form.focus_of(at), what = at.what, input = input.name, fresh = fresh }
@@ -565,16 +569,17 @@ leave_table = function(state, name)
   move_to(state, state.layout.stops[1])
 end
 
--- Arrive at the stop AT by finishing the field before it: a menu opens, a cell that still wants
--- a value starts typing, anything else just has the cursor.
+-- Arrive at the stop AT by finishing the field before it: a menu opens; a cell that still wants
+-- a value opens its suggestions (Points to after picking `reference`), or starts typing when it
+-- has none; anything else just has the cursor.
 arrive = function(state, at)
   if not at then return end
   move_to(state, at)
   local kind, input, column = kind_of(state, at)
   if kind == "menu" then return open_at(state, at) end
-  if kind == "text" and column and form.needs_value(column, form.items(state.form, input)[at.item]) then
-    start_typing(state, at, "c")
-  end
+  if not (column and form.needs_value(column, form.items(state.form, input)[at.item])) then return end
+  if kind == "suggested" then return open_at(state, at) end
+  if kind == "text" then start_typing(state, at, "c") end
 end
 
 -- While typing, the cursor stays on the text: off its line ends the typing, into the prefix or
@@ -592,22 +597,27 @@ end
 
 -- ---- what a key does on the focused field ----
 
--- Open the menu at the stop AT (`vim.ui.select`, the choices' labels shown); after a choice, move
--- on: from a plain input to the next field, from a row's cell to the next cell that still wants a
--- value, else the add line. A cancel stays.
+-- Open the picker at the stop AT (`vim.ui.select`, the choices' labels shown): a menu's choices,
+-- or a suggested cell's values and `other…`. After a choice, move on: from a plain input to the
+-- next field, from a row's cell to the next cell that still wants a value, else the add line. A
+-- cancel stays; an answer after the window closed is dropped.
 open_at = function(state, at)
   local kind, input, column = kind_of(state, at)
-  if kind ~= "menu" then return end
-  if at.what == "input" then
-    return form.choose(state.form, input, function()
+  if kind ~= "menu" and kind ~= "suggested" then return end
+  local function chosen(next_stop)
+    return function()
+      if state.closed then return end
       edited(state)
-      arrive(state, form.step(state.layout, form.stop_of(state.layout, at), 1))
-    end)
+      arrive(state, next_stop(form.stop_of(state.layout, at)))
+    end
   end
-  form.choose_part(state.form, input, at.item, column.part, function()
-    edited(state)
-    arrive(state, form.next_needed(state.layout, state.form, input, form.stop_of(state.layout, at)))
-  end)
+  if at.what == "input" then
+    return form.choose(state.form, input, chosen(function(s) return form.step(state.layout, s, 1) end))
+  end
+  local choose = kind == "menu" and form.choose_part or form.choose_suggested
+  choose(state.form, input, at.item, column.part, chosen(function(s)
+    return form.next_needed(state.layout, state.form, input, s)
+  end))
 end
 
 -- Add a row to the list INPUT and start typing its Name.
@@ -625,7 +635,7 @@ local function act(state, key)
   if not at then return end
   local kind, input, column = kind_of(state, at)
   if kind == "add" then return add_row(state, input) end
-  if kind == "menu" then return open_at(state, at) end
+  if kind == "menu" or kind == "suggested" then return open_at(state, at) end
   if kind == "checkbox" then
     if key == "i" then return end
     form.toggle_flag(state.form, input, at.item, column.name)
@@ -634,13 +644,13 @@ local function act(state, key)
   if key ~= "<Space>" then start_typing(state, at, "i") end
 end
 
--- A printable KEY (or `c`, which clears) on a text field or cell starts typing there, the key
--- its first character; `c` on a menu opens it.
+-- A printable KEY (or `c`, which clears) on a text field or cell, a suggested one too, starts
+-- typing there, the key its first character; `c` on a menu opens it.
 local function type_key(state, key)
   local at = current_stop(state)
   if not at then return end
   local kind = kind_of(state, at)
-  if kind == "text" then return start_typing(state, at, "c", key ~= "c" and key or nil) end
+  if kind == "text" or kind == "suggested" then return start_typing(state, at, "c", key ~= "c" and key or nil) end
   if kind == "menu" and key == "c" then open_at(state, at) end
 end
 
@@ -653,11 +663,14 @@ local function a_key(state)
   if kind == "text" then start_typing(state, at, "i") end
 end
 
--- `dd`: remove the row under the cursor, the cursor staying on that line's place.
+-- `dd`: remove the row under the cursor, the cursor staying on that line's place: the row that
+-- moved up into it, else (the last row gone) the add line.
 local function remove_row(state)
   local at = current_stop(state)
   if not at or at.what ~= "item" then return end
-  form.remove_row(state.form, form.input(state.reply, at.input), at.item)
+  local input = form.input(state.reply, at.input)
+  form.remove_row(state.form, input, at.item)
+  if at.item > #form.items(state.form, input) then state.focus = { input = at.input, what = "add" } end
   edited(state)
 end
 
@@ -711,6 +724,11 @@ form_keys = function(state)
   vim.api.nvim_create_autocmd("InsertLeave", {
     group = state.group, buffer = buf, callback = function() done_typing(state) end,
   })
+  -- A mouse click into another pane keeps Insert mode, so no InsertLeave comes: leaving the form
+  -- ends the typing too, keeping the text.
+  vim.api.nvim_create_autocmd("BufLeave", {
+    group = state.group, buffer = buf, callback = function() done_typing(state) end,
+  })
   vim.api.nvim_create_autocmd("CursorMovedI", {
     group = state.group, buffer = buf, callback = function() keep_cursor_on_text(state) end,
   })
@@ -747,6 +765,8 @@ typing_keys = function(state, map)
   inside("<C-w>", function(col, e) return col > #e.prefix end)
   inside("<C-u>", function(col, e) return col > #e.prefix end)
   inside("<Del>", function(col, e) return col < #e.prefix + #(typed(state) or e.last) end)
+  -- a cell's text goes between `:` and `,` in the comma text, and `?` ends an item there
+  for _, key in ipairs({ ",", ":", "?" }) do inside(key, function(_, e) return e.what == "input" end) end
 end
 
 -- ---- the key line ----
@@ -758,6 +778,7 @@ local FORM_KEYS = {
   menu = "Enter/Space choose · Tab/j/k move",
   text_cell = "type to edit · Enter edit · c clear · " .. MOVE_IN_TABLE,
   menu_cell = "Enter/Space choose · " .. MOVE_IN_TABLE,
+  suggested_cell = "Enter/Space pick · type to edit · " .. MOVE_IN_TABLE,
   checkbox = "Space toggle · " .. MOVE_IN_TABLE,
   add = "Enter/a add a field · Tab/j/k move",
 }
@@ -787,6 +808,7 @@ local refresh
 -- waiting for a preview is dropped: it was pressed for a form you have since changed, and the
 -- plan of the new one is yours to see first.
 changed = function(state, now)
+  if state.closed then return end
   state.changes = state.changes + 1
   state.waiting = nil
   state.timer:stop()
