@@ -71,12 +71,14 @@ function S.press(buf, key)
 end
 
 -- The scripted pickers: ANSWERS is consumed in order; a number picks that item of a select, a
--- string is the text of an input, false cancels. Returns the log of what was asked.
+-- string is the text of an input, false cancels. Returns the log of what was asked (a select
+-- logs its items as given and as `shown`, through its `format_item`).
 function S.pickers(answers)
   local asked = { select = {}, input = {} }
   local function next_answer() return table.remove(answers, 1) end
   vim.ui.select = function(items, o, cb)
-    table.insert(asked.select, { items = items, prompt = o.prompt })
+    local shown = vim.tbl_map(o.format_item or tostring, items)
+    table.insert(asked.select, { items = items, shown = shown, prompt = o.prompt })
     local a = next_answer()
     cb(a and items[a] or nil, a or nil)
   end

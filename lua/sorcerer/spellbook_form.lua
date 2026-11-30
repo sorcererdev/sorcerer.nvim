@@ -3,14 +3,21 @@
 -- Nothing here talks to a server or owns a window: spellbook_window.lua sends what this keeps and
 -- puts the lines in its buffer.
 --
--- A form being filled is `{ given, rows }`:
+-- A form being filled is `{ given, rows, unread }`:
 -- - `given`: the inputs you edited, name → text. Only these are sent to `spellbook.form` as
 --   given, so an input you have not touched keeps following its default (a plural that follows
 --   the model) and one you typed over keeps your text.
 -- - `rows`: a list input's rows once you edited them here, `{ { parts = { name = "title", kind =
---   "text" }, optional = false }, … }`, which are joined into that input's text.
--- - `unread`: a list input's items the server did not read into rows (a half-typed item and
---   the ones after it), as typed, kept after the rows' text so a row edit does not drop them.
+--   "text" }, flags = { unique = true, optional = false } }, … }`, which are joined into that
+--   input's text.
+-- - `unread`: a list input's items the server did not read into rows, as typed, kept after the
+--   rows' text so a row edit does not drop them.
+--
+-- A list input is a table. Its columns are the reply's `parts`, then its `flags` (`optional`
+-- last): `Name  Kind  Points to  Unique  Optional`. A cell whose `applies_when` does not match its
+-- row (Points to on a text field) is blank and skipped. The places the cursor can be are the
+-- form's stops, in the order Tab walks them: each plain input's value, each shown cell of each
+-- row, the table's `+ add a field` line.
 local M = {}
 
 function M.new(given)
@@ -39,7 +46,7 @@ end
 -- The first input's problem in REPLY, the sentence the plan would stop with, or nil.
 function M.problem(reply)
   for _, input in ipairs(reply.inputs or {}) do
-    if input.problem then return input.problem end
+    if M.present(input.problem) then return input.problem end
   end
 end
 
@@ -47,6 +54,11 @@ function M.input(reply, name)
   for _, input in ipairs(reply.inputs or {}) do
     if input.name == name then return input end
   end
+end
+
+-- True when the reply's VALUE is there: not nil and not JSON null.
+function M.present(value)
+  return value ~= nil and value ~= vim.NIL
 end
 
 -- What INPUT shows: the text you gave it, else the server's value (given or default).
@@ -60,30 +72,103 @@ function M.set(form, name, text)
   form.given[name] = vim.trim(text or "")
 end
 
+-- ---- a list input's table ----
+
+-- The flags of the list INPUT. A 0.9 server sends `flag = "optional"` in their place.
+local function flags_of(input)
+  if input.flags then return input.flags end
+  if input.flag == "optional" then return { { name = "optional", label = "Optional" } } end
+  return {}
+end
+
+-- The columns of the list INPUT: its parts, then its flags, each `{ name, label, help, kind =
+-- "part" | "flag", part | flag }` (the reply's own description).
+-- Example: `{ Name, Kind, Points to, Unique, Optional }`.
+function M.columns(input)
+  local columns = {}
+  for _, part in ipairs(input.parts or {}) do
+    table.insert(columns, { name = part.name, label = part.label or part.name, help = part.help, kind = "part", part = part })
+  end
+  for _, flag in ipairs(flags_of(input)) do
+    table.insert(columns, { name = flag.name, label = flag.label or flag.name, help = flag.help, kind = "flag", flag = flag })
+  end
+  return columns
+end
+
+-- True when the part or flag described by WHAT is for ROW: it has no `applies_when`, or each part
+-- it names holds one of the listed values.
+-- Example: Points to (`{ kind = { "ref" } }`) is for `project ref` and not for `title text`.
+local function applies(what, row)
+  if not M.present(what.applies_when) then return true end
+  for part, wanted in pairs(what.applies_when) do
+    local values = type(wanted) == "table" and wanted or { wanted }
+    if not vim.tbl_contains(values, row.parts[part] or "") then return false end
+  end
+  return true
+end
+
+-- True when COLUMN is drawn on ROW: it applies, or it holds a value that should be cleared.
+local function shown(column, row)
+  if applies(column.part or column.flag, row) then return true end
+  if column.kind == "part" then return (row.parts[column.name] or "") ~= "" end
+  return row.flags[column.name] == true
+end
+
+-- The text of COLUMN on ROW as drawn: a part's value, a flag's `[x]` or `[ ]`, nothing when the
+-- column is not for this row.
+local function cell_text(column, row)
+  if not shown(column, row) then return "" end
+  if column.kind == "part" then return row.parts[column.name] or "" end
+  return row.flags[column.name] and "[x]" or "[ ]"
+end
+
+-- True when COLUMN on ROW still wants a value: a required part that applies and is empty.
+function M.needs_value(column, row)
+  return column.kind == "part" and column.part.required == true and applies(column.part, row)
+    and (row.parts[column.name] or "") == ""
+end
+
 -- The rows of the list INPUT: yours once you edited them, else the items the server read from
--- its value (only those before a half-typed one: that one is the input's problem).
+-- its value.
 function M.items(form, input)
   if form.rows[input.name] then return form.rows[input.name] end
   return vim.tbl_map(function(item)
-    return { parts = vim.deepcopy(item.parts or {}), optional = item.optional == true }
+    return { parts = vim.deepcopy(item.parts or {}), flags = vim.deepcopy(item.flags or { optional = item.optional == true }) }
   end, input.items or {})
 end
 
--- The comma text of ITEMS, each item its PARTS' texts joined by `:` (trailing empty parts left
--- out), with `?` when it is optional; an item with nothing typed is left out.
--- Example: rows `title text` and `notes text [x]` → `title:text,notes:text?`.
-function M.joined(parts, items)
+-- defined below, in reading order
+local flag_text
+
+-- The comma text of ROWS of the list INPUT. Each row is its parts joined by `:` (trailing empty
+-- ones left out), then `:<word>` for each word flag it has, then `?` when it is optional; a row
+-- with no part typed is left out.
+-- Example: `title text [x]Unique`, `project ref projects`, `notes text [x]Optional` →
+-- `title:text:unique,project:ref:projects,notes:text?`.
+function M.joined(input, rows)
   local texts = {}
-  for _, item in ipairs(items) do
-    local values = vim.tbl_map(function(part) return item.parts[part.name] or "" end, parts)
+  for _, row in ipairs(rows) do
+    local values = vim.tbl_map(function(part) return row.parts[part.name] or "" end, input.parts or {})
     while #values > 0 and values[#values] == "" do table.remove(values) end
-    if #values > 0 then table.insert(texts, table.concat(values, ":") .. (item.optional and "?" or "")) end
+    if #values > 0 then table.insert(texts, table.concat(values, ":") .. flag_text(input, row)) end
   end
   return table.concat(texts, ",")
 end
 
--- The items of the list INPUT's text the server did not read into rows: the server stops at a
--- half-typed item, so it and every item after it, as typed. Items are separated by `,`.
+-- How ROW's flags are written after its parts: `:unique` for a set word flag, `?` last for
+-- optional (the one flag with no word).
+flag_text = function(input, row)
+  local words, optional = "", ""
+  for _, flag in ipairs(flags_of(input)) do
+    if row.flags[flag.name] then
+      if M.present(flag.word) then words = words .. ":" .. flag.word else optional = "?" end
+    end
+  end
+  return words .. optional
+end
+
+-- The items of the list INPUT's text the server did not read into rows: every item past the ones
+-- it read, as typed. Items are separated by `,`.
 -- Example: `title:text,name:te,notes:text` with one item read → `{ "name:te", "notes:text" }`.
 local function unread_items(form, input)
   local text = vim.trim(form.given[input.name] or input.value or "")
@@ -92,13 +177,35 @@ local function unread_items(form, input)
   return vim.list_slice(typed, #(input.items or {}) + 1)
 end
 
--- Keep ITEMS as the list INPUT's rows; its text is their join, then the items the server had
+-- Keep ROWS as the list INPUT's rows; its text is their join, then the items the server had
 -- not read when the rows were first edited.
-function M.set_items(form, input, items)
+function M.set_items(form, input, rows)
   if not form.rows[input.name] then form.unread[input.name] = unread_items(form, input) end
-  form.rows[input.name] = items
-  local texts = vim.list_extend({ M.joined(input.parts, items) }, form.unread[input.name])
+  form.rows[input.name] = rows
+  local texts = vim.list_extend({ M.joined(input, rows) }, form.unread[input.name])
   M.set(form, input.name, table.concat(vim.tbl_filter(function(t) return t ~= "" end, texts), ","))
+end
+
+-- The problem of row INDEX of the list INPUT in the latest reply, or nil. The reply's items are
+-- the rows that have text, in order, so an empty row in between is not counted.
+function M.row_problem(form, input, index)
+  local rows = M.items(form, input)
+  local item_index = 0
+  for i = 1, index do
+    if not M.is_empty(rows[i]) then item_index = item_index + 1 end
+  end
+  if M.is_empty(rows[index]) then return nil end
+  local item = (input.items or {})[item_index]
+  return item and M.present(item.problem) and item.problem or nil
+end
+
+-- True when ROW has no part typed.
+function M.is_empty(row)
+  if not row then return true end
+  for _, value in pairs(row.parts) do
+    if value ~= "" then return false end
+  end
+  return true
 end
 
 -- ---- drawing ----
@@ -118,89 +225,215 @@ local function pad(text, width)
   return text .. string.rep(" ", math.max(0, width - vim.fn.strdisplaywidth(text)))
 end
 
--- The grey text after INPUT's line: its menu mark, `new · will be created`, `follows model` for
--- a default you have not typed over, `(empty)`, and `!` when it has a problem.
+M.pad = pad
+
+-- the space between two columns of a table
+local GAP = "  "
+
+-- The grey text after a plain INPUT's line: its menu mark, `new · will be created`, `follows
+-- model` for a default you have not typed over, `(empty)`.
 local function decoration(form, input)
   local chunks = {}
-  local function add(text, group) table.insert(chunks, { (#chunks == 0 and "" or "  ") .. text, group }) end
-  if input.control == "rows" then
-    if input.problem then add("!", "DiagnosticWarn") end
-    if #chunks > 0 then chunks[1][1] = " " .. chunks[1][1] end
-    return chunks
-  end
+  local function add(text, group) table.insert(chunks, { (#chunks == 0 and " " or "  ") .. text, group }) end
   if value_of(form, input) == "" then add("(empty)", "Comment") end
   if input.control == "menu" then add("▾", "Comment") end
   if input.new then add("new · will be created", "DiagnosticInfo") end
   local uses = input.default_uses or {}
   if not form.given[input.name] and #uses > 0 then add("follows " .. table.concat(uses, ", "), "Comment") end
-  if input.problem then add("!", "DiagnosticWarn") end
-  if #chunks > 0 then chunks[1][1] = " " .. chunks[1][1] end
   return chunks
 end
 
--- The width of each of a list input's columns: its label or its longest text, plus a space.
-local function column_widths(input, items)
-  local widths = {}
-  for i, part in ipairs(input.parts or {}) do
-    local width = vim.fn.strdisplaywidth(part.label or part.name)
-    for _, item in ipairs(items) do width = math.max(width, vim.fn.strdisplaywidth(item.parts[part.name] or "")) end
-    widths[i] = math.max(width, 4) + 2
-  end
-  return widths
+-- The width of each column of ROWS: the widest of its label and its cells. The width is fixed
+-- while a cell is typed (the rows hold the text from before), so other rows do not shift.
+local function column_widths(columns, rows)
+  return vim.tbl_map(function(column)
+    local width = vim.fn.strdisplaywidth(column.label)
+    for _, row in ipairs(rows) do width = math.max(width, vim.fn.strdisplaywidth(cell_text(column, row))) end
+    return width
+  end, columns)
 end
 
--- One row of a list input: the parts in their columns and the `?` toggle, with where each cell
--- lies on the line (0-based byte columns) so the cursor names the part it is on.
-local function row_line(indent, input, widths, item)
+-- One ROW of a table: its cells in their columns, and where each shown cell lies on the line
+-- (0-based byte columns, `to` past the column's width).
+local function row_line(indent, columns, widths, row)
   local line, cells = indent, {}
-  for i, part in ipairs(input.parts or {}) do
-    local text = item.parts[part.name] or ""
-    table.insert(cells, { part = part, from = #line, to = #line + #pad(text, widths[i]) })
-    line = line .. pad(text, widths[i])
+  for i, column in ipairs(columns) do
+    local text = pad(cell_text(column, row), widths[i])
+    if shown(column, row) then table.insert(cells, { column = column, from = #line, to = #line + #text }) end
+    line = line .. text .. GAP
   end
-  return line .. (item.optional and "[x]" or "[ ]"), cells
+  return line, cells
 end
 
--- The lines of FORM over the server's REPLY: one line per input, its label left (cut at 18
--- columns) and its value right; a list input is a header of its parts' labels, a line per row and an add line. Returns
--- `{ lines, marks, places }`: `marks` the grey text after a line, `{ row = 0-based, chunks }`;
--- `places[row]` (1-based) what a line is, `{ input, what = "input" | "item" | "add", item =
--- index, cells, value_col }` (`value_col`: the byte where a text value starts).
+-- defined below, in reading order
+local draw_table, put, stop
+
+-- The lines of FORM over the server's REPLY. Returns `{ lines, marks, places, stops }`:
+-- - `marks`: the grey text after a line, `{ row = 0-based, chunks }`, and the problem mark on a
+--   row's first cell, `{ row, from, to, group }`;
+-- - `places[row]` (1-based): what a line is, `{ input, what = "input" | "header" | "item" |
+--   "add", item = index, cells }`;
+-- - `stops`: where the cursor can be, in Tab order, `{ row, from, to, input, what, item, column,
+--   value_col }` (`column` the column's name, `value_col` where a plain value starts).
 -- Example:
 --   Feature   projects ▾  new · will be created
 --   Plural    tasks  follows model
---   Fields    Name    Kind    ?
---             title   text    [ ]
---             + add row (a)
+--   Fields    Name     Kind  Points to  Unique  Optional
+--             title    text             [x]     [ ]
+--             project  ref   projects           [ ]
+--             + add a field (a)
 function M.layout(form, reply)
   local labels = 0
   for _, input in ipairs(reply.inputs or {}) do labels = math.max(labels, vim.fn.strdisplaywidth(label_of(input))) end
-  local lines, marks, places = {}, {}, {}
-  local function put(line, place, chunks)
-    table.insert(lines, line)
-    places[#lines] = place
-    if chunks and #chunks > 0 then table.insert(marks, { row = #lines - 1, chunks = chunks }) end
-  end
+  local drawn = { lines = {}, marks = {}, places = {}, stops = {} }
   for _, input in ipairs(reply.inputs or {}) do
     local label = pad(label_of(input), labels + 2)
     if input.control == "rows" then
-      local items = M.items(form, input)
-      local widths = column_widths(input, items)
-      local header = label
-      for i, part in ipairs(input.parts or {}) do header = header .. pad((part.label or part.name), widths[i]) end
-      put(header .. "?", { input = input.name, what = "input" }, decoration(form, input))
-      local indent = string.rep(" ", #label)
-      for i, item in ipairs(items) do
-        local line, cells = row_line(indent, input, widths, item)
-        put(line, { input = input.name, what = "item", item = i, cells = cells })
-      end
-      put(indent .. "+ add row (a)", { input = input.name, what = "add" }, nil)
+      draw_table(drawn, form, input, label)
     else
-      put(label .. value_of(form, input), { input = input.name, what = "input", value_col = #label }, decoration(form, input))
+      local line = label .. value_of(form, input)
+      put(drawn, line, { input = input.name, what = "input" }, decoration(form, input))
+      stop(drawn, { from = #label, to = math.max(#line, #label + 1), input = input.name, what = "input", value_col = #label })
     end
   end
-  return { lines = lines, marks = marks, places = places }
+  return drawn
 end
+
+-- Add LINE to DRAWN, with what it is (PLACE) and its grey text (CHUNKS).
+put = function(drawn, line, place, chunks)
+  table.insert(drawn.lines, line)
+  drawn.places[#drawn.lines] = place
+  if chunks and #chunks > 0 then table.insert(drawn.marks, { row = #drawn.lines - 1, chunks = chunks }) end
+end
+
+-- Add a stop on DRAWN's last line.
+stop = function(drawn, where)
+  where.row = #drawn.lines
+  table.insert(drawn.stops, where)
+end
+
+-- Draw the list INPUT as a table after LABEL: the header of its columns, a line per row (its
+-- first cell marked when the row has a problem), the add line.
+draw_table = function(drawn, form, input, label)
+  local rows = M.items(form, input)
+  local columns = M.columns(input)
+  local widths = column_widths(columns, rows)
+  local header = label
+  for i, column in ipairs(columns) do header = header .. pad(column.label, widths[i]) .. GAP end
+  put(drawn, (header:gsub("%s+$", "")), { input = input.name, what = "header" })
+  local indent = string.rep(" ", #label)
+  for index, row in ipairs(rows) do
+    local line, cells = row_line(indent, columns, widths, row)
+    put(drawn, line, { input = input.name, what = "item", item = index, cells = cells })
+    if M.row_problem(form, input, index) and cells[1] then
+      table.insert(drawn.marks, { row = #drawn.lines - 1, from = cells[1].from, to = cells[1].to, group = "DiagnosticUnderlineWarn" })
+    end
+    for _, cell in ipairs(cells) do
+      stop(drawn, { from = cell.from, to = cell.to, input = input.name, what = "item", item = index, column = cell.column.name })
+    end
+  end
+  local add = indent .. "+ add a field (a)"
+  put(drawn, add, { input = input.name, what = "add" })
+  stop(drawn, { from = #indent, to = #add, input = input.name, what = "add" })
+end
+
+-- ---- moving between stops ----
+
+-- The stop of LAYOUT that FOCUS names (`{ input, what, item, column }`), else the nearest one: the
+-- same row's first cell, the input's first stop, the first stop.
+function M.stop_of(layout, focus)
+  local stops = layout.stops
+  if not focus then return stops[1] end
+  local function find(match)
+    for _, s in ipairs(stops) do
+      if match(s) then return s end
+    end
+  end
+  return find(function(s) return s.input == focus.input and s.what == focus.what and s.item == focus.item and s.column == focus.column end)
+    or find(function(s) return s.input == focus.input and s.what == focus.what and s.item == focus.item end)
+    or find(function(s) return s.input == focus.input end)
+    or stops[1]
+end
+
+local function index_of(layout, at)
+  for i, s in ipairs(layout.stops) do
+    if s == at then return i end
+  end
+end
+
+-- The stop BY places from AT in Tab order (1 next, -1 previous), or nil past either end.
+function M.step(layout, at, by)
+  return layout.stops[(index_of(layout, at) or 0) + by]
+end
+
+-- The stop one cell BY (1 right, -1 left) from AT inside its table, wrapping to the next row's
+-- first cell and ending at the add line; nil outside a table or past its ends.
+function M.step_cell(layout, at, by)
+  if at.what == "input" then return nil end
+  local next_stop = M.step(layout, at, by)
+  if next_stop and next_stop.input == at.input then return next_stop end
+end
+
+-- The stop on the next line BY (1 down, -1 up) from AT: the cell of the same column there, else
+-- the nearest one before it on that line, else that line's first stop.
+-- Example: down from row 1's Kind is row 2's Kind; up from row 2's Points to, on a row 1 with no
+-- Points to, is row 1's Kind.
+function M.step_line(layout, at, by)
+  local stops, row = layout.stops, nil
+  for i = (by > 0 and 1 or #stops), (by > 0 and #stops or 1), by do
+    if (by > 0 and stops[i].row > at.row) or (by < 0 and stops[i].row < at.row) then row = stops[i].row; break end
+  end
+  if not row then return nil end
+  local on_line = vim.tbl_filter(function(s) return s.row == row end, stops)
+  local best = on_line[1]
+  for _, s in ipairs(on_line) do
+    if s.column == at.column and at.column then return s end
+    if s.from <= at.from then best = s end
+  end
+  return best
+end
+
+-- The stop under the cursor at ROW and byte COL: the one on that line whose cell holds COL (else
+-- the last before it); on a line with no stop, the first stop after it, else the last one.
+function M.stop_at(layout, row, col)
+  local found = nil
+  for _, s in ipairs(layout.stops) do
+    if s.row == row and (not found or s.from <= col) then found = s end
+  end
+  if found then return found end
+  for _, s in ipairs(layout.stops) do
+    if s.row > row then return s end
+  end
+  return layout.stops[#layout.stops]
+end
+
+-- What a stop names, kept across redraws: `{ input, what, item, column }`.
+function M.focus_of(at)
+  return at and { input = at.input, what = at.what, item = at.item, column = at.column }
+end
+
+-- The column named NAME of the list INPUT.
+function M.column(input, name)
+  for _, column in ipairs(M.columns(input)) do
+    if column.name == name then return column end
+  end
+end
+
+-- The stop after AT in its row that still wants a value (Points to on a reference with none),
+-- else the table's add line.
+function M.next_needed(layout, form, input, at)
+  local row = M.items(form, input)[at.item]
+  local s = M.step(layout, at, 1)
+  while s and s.input == at.input and s.what == "item" and s.item == at.item do
+    if row and M.needs_value(M.column(input, s.column), row) then return s end
+    s = M.step(layout, s, 1)
+  end
+  for _, add in ipairs(layout.stops) do
+    if add.input == at.input and add.what == "add" then return add end
+  end
+end
+
+-- ---- the line under the form ----
 
 -- TEXT broken into lines of at most WIDTH display columns, at spaces.
 local function wrapped(text, width)
@@ -217,28 +450,44 @@ local function wrapped(text, width)
   return lines
 end
 
--- The lines under the form for the input at PLACE (and the PART the cursor is on): its help,
--- and its problem when it has one, wrapped to WIDTH.
-function M.help_lines(reply, place, part, width)
-  local input = place and M.input(reply, place.input)
-  if not input then return {} end
-  local lines = wrapped((part and part.help) or input.help or "", width)
-  if input.problem then vim.list_extend(lines, wrapped("! " .. input.problem, width)) end
-  return lines
+-- The lines under the form for the stop AT, wrapped to WIDTH, and whether they are a problem:
+-- `Problem: <sentence>` for the focused row's problem, else the input's problem, else the help of
+-- the focused cell or input.
+function M.help_lines(form, reply, at, width)
+  local input = at and M.input(reply, at.input)
+  if not input then return {}, false end
+  local problem = (at.what == "item" and M.row_problem(form, input, at.item)) or (M.present(input.problem) and input.problem) or nil
+  if problem then return wrapped("Problem: " .. problem, width), true end
+  local column = at.column and M.column(input, at.column)
+  local help = (column and M.present(column.help) and column.help) or (M.present(input.help) and input.help) or ""
+  return wrapped(help, width), false
 end
 
 -- ---- editing, with Neovim's pickers ----
 
--- Pick the value of the menu INPUT with `vim.ui.select`: its choices, `(none)` first when it is
--- optional, and `new…` last when it takes a new name, which is then asked. DONE() after a choice;
--- a cancel changes nothing.
+-- A choice of the reply (`{ value, label? }`, or a plain string from an older server) as shown:
+-- its label when it has one.
+local function choice_text(choice)
+  if type(choice) ~= "table" then return tostring(choice) end
+  return M.present(choice.label) and choice.label or choice.value
+end
+
+local function choice_value(choice)
+  return type(choice) == "table" and choice.value or choice
+end
+
+local NONE, NEW = { value = "", label = "(none)" }, { value = nil, label = "new…" }
+
+-- Pick the value of the menu INPUT with `vim.ui.select`: its choices (their labels shown),
+-- `(none)` first when it is optional, and `new…` last when it takes a new name, which is then
+-- asked. DONE() after a choice; a cancel changes nothing.
 function M.choose(form, input, done)
-  local items = vim.list_extend(input.optional and { "(none)" } or {}, input.choices or {})
-  if input.allow_new then table.insert(items, "new…") end
-  vim.ui.select(items, { prompt = input.label or input.name }, function(item)
+  local items = vim.list_extend(input.optional and { NONE } or {}, input.choices or {})
+  if input.allow_new then table.insert(items, NEW) end
+  vim.ui.select(items, { prompt = input.label or input.name, format_item = choice_text }, function(item)
     if item == nil then return end
-    if item ~= "new…" then
-      M.set(form, input.name, item == "(none)" and "" or item)
+    if item ~= NEW then
+      M.set(form, input.name, choice_value(item))
       return done()
     end
     vim.ui.input({ prompt = (input.label or input.name) .. " (a new name): " }, function(text)
@@ -249,69 +498,54 @@ function M.choose(form, input, done)
   end)
 end
 
--- Ask the text of PART: its suggestions to pick from, then free text (`other…`); a part with no
--- suggestions is typed. DONE(text), not called on a cancel.
-local function ask_part_text(part, current, done)
-  local prompt = part.label or part.name
-  local function typed()
-    vim.ui.input({ prompt = prompt .. ": ", default = current }, function(text)
-      if text ~= nil then done(vim.trim(text)) end
-    end)
-  end
-  if not part.suggest or #part.suggest == 0 then return typed() end
-  local items = vim.list_extend(vim.list_extend({}, part.suggest), { "other…" })
-  if not part.required then table.insert(items, 1, "(none)") end
-  vim.ui.select(items, { prompt = prompt }, function(item)
-    if item == nil then return end
-    if item == "other…" then return typed() end
-    done(item == "(none)" and "" or item)
+-- Pick the value of the menu PART for row INDEX of the list INPUT. DONE() after a choice; a cancel
+-- changes nothing.
+function M.choose_part(form, input, index, part, done)
+  vim.ui.select(part.choices or {}, { prompt = part.label or part.name, format_item = choice_text }, function(choice)
+    if choice == nil then return end
+    M.set_part(form, input, index, part.name, choice_value(choice))
+    done()
   end)
 end
 
--- Edit PART of row INDEX of the list INPUT: a menu part picks one of its choices, a text part is
--- typed (offered its suggestions first). DONE() after the edit.
-function M.edit_part(form, input, index, part, done)
-  local items = vim.deepcopy(M.items(form, input))
-  local item = items[index]
-  if not item then return end
-  local function take(text)
-    item.parts[part.name] = text
-    M.set_items(form, input, items)
-    done()
+-- Set part NAME of row INDEX of the list INPUT to TEXT. A part or flag that no longer applies
+-- after the change (Points to when the kind becomes text) is cleared, since its cell is gone.
+function M.set_part(form, input, index, name, text)
+  local rows = vim.deepcopy(M.items(form, input))
+  local row = rows[index]
+  if not row then return end
+  row.parts[name] = vim.trim(text)
+  for _, column in ipairs(M.columns(input)) do
+    if not applies(column.part or column.flag, row) then
+      if column.kind == "part" then row.parts[column.name] = "" else row.flags[column.name] = false end
+    end
   end
-  if part.control == "menu" then
-    return vim.ui.select(part.choices or {}, { prompt = part.label or part.name }, function(choice)
-      if choice then take(choice) end
-    end)
-  end
-  ask_part_text(part, item.parts[part.name] or "", take)
+  M.set_items(form, input, rows)
 end
 
--- Add an empty row to the list INPUT and ask its first part; DONE() after that answer. Returns
--- the new row's index at once, so the row can be shown while it is asked. A cancelled question
--- leaves the row empty, and an empty row is left out of the text.
-function M.add_row(form, input, done)
-  local items = vim.deepcopy(M.items(form, input))
-  table.insert(items, { parts = {}, optional = false })
-  M.set_items(form, input, items)
-  local first = (input.parts or {})[1]
-  if first then M.edit_part(form, input, #items, first, done) end
-  return #items
+-- Add an empty row to the list INPUT; returns its index.
+function M.add_row(form, input)
+  local rows = vim.deepcopy(M.items(form, input))
+  local flags = {}
+  for _, flag in ipairs(flags_of(input)) do flags[flag.name] = false end
+  table.insert(rows, { parts = {}, flags = flags })
+  M.set_items(form, input, rows)
+  return #rows
 end
 
 -- Remove row INDEX of the list INPUT.
 function M.remove_row(form, input, index)
-  local items = vim.deepcopy(M.items(form, input))
-  table.remove(items, index)
-  M.set_items(form, input, items)
+  local rows = vim.deepcopy(M.items(form, input))
+  table.remove(rows, index)
+  M.set_items(form, input, rows)
 end
 
--- Turn row INDEX of the list INPUT optional, or back.
-function M.toggle_optional(form, input, index)
-  local items = vim.deepcopy(M.items(form, input))
-  if not items[index] then return end
-  items[index].optional = not items[index].optional
-  M.set_items(form, input, items)
+-- Turn flag NAME of row INDEX of the list INPUT on, or off.
+function M.toggle_flag(form, input, index, name)
+  local rows = vim.deepcopy(M.items(form, input))
+  if not rows[index] then return end
+  rows[index].flags[name] = not rows[index].flags[name]
+  M.set_items(form, input, rows)
 end
 
 return M
