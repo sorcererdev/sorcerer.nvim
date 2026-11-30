@@ -272,6 +272,11 @@ only the keys that work on what the cursor is on.
     Arriving at a menu by finishing the field before it opens it. When it takes a new name its
     last item is `new…`, and a new value shows `new · will be created`. A Kind cell shows its
     label's word (`reference`); the text gets the value (`ref`).
+  - A **root** (a generator input that names an aggregate, sorcerer 0.11) is a menu whose
+    choices read `workouts · Workout`, preselected from the file you are in. Under it, dimmed,
+    is what spellbook read of the chosen aggregate (its fields, owned types, references,
+    methods). Those lines are not a field: `<Tab>` and `j`/`k` pass over them. A root whose file
+    does not read as an aggregate shows the reason on the Problem line, and the plan waits.
   - A **suggested cell** (Points to) opens `vim.ui.select` over what spellbook suggests (the
     features the project has) and `other…`, which asks for any other name. `<CR>`, `<Space>` or
     `i` open it, and so does arriving at an empty one.

@@ -43,10 +43,12 @@ function M.plan_inputs(reply, form)
   return inputs
 end
 
--- The first input's problem in REPLY, the sentence the plan would stop with, or nil.
+-- The first input's problem in REPLY, the sentence the plan would stop with, or nil. A root that
+-- was not read counts, by its reason.
 function M.problem(reply)
   for _, input in ipairs(reply.inputs or {}) do
     if M.present(input.problem) then return input.problem end
+    if M.present(input.not_read) then return input.not_read end
   end
 end
 
@@ -64,6 +66,16 @@ end
 -- What INPUT shows: the text you gave it, else the server's value (given or default).
 local function value_of(form, input)
   return form.given[input.name] or input.value or ""
+end
+
+-- What INPUT shows as its value: for a menu whose choice has a label, that label (a root `Workout`
+-- is drawn `workouts · Workout`); the value itself otherwise. The value is what is sent.
+local function shown_value(form, input)
+  local value = value_of(form, input)
+  for _, choice in ipairs(input.control == "menu" and input.choices or {}) do
+    if type(choice) == "table" and choice.value == value and M.present(choice.label) then return choice.label end
+  end
+  return value
 end
 
 -- Set the input NAME to TEXT, as you edited it. An input edited to empty is sent as empty: an
@@ -286,7 +298,7 @@ local function row_line(indent, columns, widths, row)
 end
 
 -- defined below, in reading order
-local draw_table, put, stop
+local draw_table, put, stop, draw_read
 
 -- The lines of FORM over the server's REPLY. Returns `{ lines, marks, places, stops }`:
 -- - `marks`: the grey text after a line, `{ row = 0-based, chunks }`, and the problem mark on a
@@ -311,9 +323,10 @@ function M.layout(form, reply)
     if input.control == "rows" then
       draw_table(drawn, form, input, label)
     else
-      local line = label .. value_of(form, input)
+      local line = label .. shown_value(form, input)
       put(drawn, line, { input = input.name, what = "input" }, decoration(form, input))
       stop(drawn, { from = #label, to = math.max(#line, #label + 1), input = input.name, what = "input", value_col = #label })
+      draw_read(drawn, input, label)
     end
   end
   return drawn
@@ -324,6 +337,17 @@ put = function(drawn, line, place, chunks)
   table.insert(drawn.lines, line)
   drawn.places[#drawn.lines] = place
   if chunks and #chunks > 0 then table.insert(drawn.marks, { row = #drawn.lines - 1, chunks = chunks }) end
+end
+
+-- Under a root INPUT, what spellbook read of the chosen aggregate (the reply's `read.lines`), dimmed.
+-- These lines are no stop: Tab and the arrows pass over them. A root that is not read shows nothing
+-- here; its reason is the form's Problem line.
+draw_read = function(drawn, input, label)
+  local read = M.present(input.read) and input.read or nil
+  for _, text in ipairs(read and read.lines or {}) do
+    put(drawn, string.rep(" ", #label) .. text, { input = input.name, what = "read" })
+    table.insert(drawn.marks, { row = #drawn.lines - 1, line_group = "Comment" })
+  end
 end
 
 -- Add a stop on DRAWN's last line.
@@ -476,7 +500,8 @@ end
 function M.help_lines(form, reply, at, width)
   local input = at and M.input(reply, at.input)
   if not input then return {}, false end
-  local problem = (at.what == "item" and M.row_problem(form, input, at.item)) or (M.present(input.problem) and input.problem) or nil
+  local problem = (at.what == "item" and M.row_problem(form, input, at.item)) or (M.present(input.problem) and input.problem)
+    or (M.present(input.not_read) and input.not_read) or nil
   if problem then return wrapped("Problem: " .. problem, width), true end
   local column = at.column and M.column(input, at.column)
   local help = (column and M.present(column.help) and column.help) or (M.present(input.help) and input.help) or ""
