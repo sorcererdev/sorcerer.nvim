@@ -36,6 +36,7 @@ function M.attach(buf)
     commands = {
       ["spellbook.fix"] = function(cmd, ctx) M.fix(cmd.arguments and cmd.arguments[1], ctx) end,
       ["spellbook.model"] = function(cmd, ctx) M.model(cmd.arguments and cmd.arguments[1], ctx) end,
+      ["spellbook.open"] = function(cmd, ctx) M.open_step(cmd.arguments, ctx) end,
     },
   }, { bufnr = buf })
 end
@@ -433,18 +434,9 @@ local function window_opens(client)
   return vim.tbl_contains(provider.commands or {}, "spellbook.form")
 end
 
--- `:Spellbook new [generator] [input=value…]`: the window (spellbook_window.lua), or on a narrow
--- screen the prompt chain: pick, answer, preview the plan, apply.
-function M.new(args)
-  local client = client_here()
-  if not client then
-    return say("spellbook: open a file in the project first (and check `spellbook.enabled` and that the spellbook binary is installed)", vim.log.levels.WARN)
-  end
-  local named, given = nil, {}
-  for _, arg in ipairs(args) do
-    local name, value = arg:match("^([%w_%-]+)=(.*)$")
-    if name then given[name] = value else named = arg end
-  end
+-- Open the window, or on a narrow screen the prompts, on the generator NAMED (nil asks which)
+-- with GIVEN, the inputs already answered (`{ name = value }`).
+local function new_with(client, named, given)
   if window_opens(client) then
     return require("sorcerer.spellbook_window").open(client, { generator = named, given = given })
   end
@@ -469,6 +461,34 @@ function M.new(args)
       if generator then with(generator) end
     end)
   end)
+end
+
+-- `:Spellbook new [generator] [input=value…]`: the window (spellbook_window.lua), or on a narrow
+-- screen the prompt chain: pick, answer, preview the plan, apply.
+function M.new(args)
+  local client = client_here()
+  if not client then
+    return say("spellbook: open a file in the project first (and check `spellbook.enabled` and that the spellbook binary is installed)", vim.log.levels.WARN)
+  end
+  local named, given = nil, {}
+  for _, arg in ipairs(args) do
+    local name, value = arg:match("^([%w_%-]+)=(.*)$")
+    if name then given[name] = value else named = arg end
+  end
+  new_with(client, named, given)
+end
+
+-- The code action "Spellbook: <generator> for <Root>" of an aggregate's file (the server's
+-- `spellbook.open`): the window on that generator with the root filled in, or on a narrow screen
+-- the prompts with it filled. ARGUMENTS is `{ generator id, { input = value }, show }`; the last
+-- is for VS Code and is ignored here. CTX is the code action's (the client it came from).
+-- Example: `{ "persistence", { root = "Workout" }, true }` opens `persistence` for Workout.
+function M.open_step(arguments, ctx)
+  local generator, given = arguments and arguments[1], (arguments and arguments[2]) or {}
+  local client = (ctx and ctx.client_id and vim.lsp.get_client_by_id(ctx.client_id)) or client_here()
+  if not client then return say("spellbook: open a file in the project first", vim.log.levels.WARN) end
+  if type(generator) ~= "string" then return say("spellbook: the action names no generator", vim.log.levels.WARN) end
+  new_with(client, generator, given)
 end
 
 -- ---- :Spellbook fix ----

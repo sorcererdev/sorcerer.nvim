@@ -362,6 +362,12 @@ file`). `:Spellbook model` does the same for the current file; `:Spellbook model
 `workouts::Workout`, when two features have a `Workout`) reads an aggregate by name from any file.
 It is read from the buffer as it is now, saved or not.
 
+In the same file the next steps are listed too, one action per generator that takes an aggregate as
+its root (`Spellbook: Persistence for Workout`). It opens the spellbook window on that generator
+with the root filled in, as `:Spellbook new persistence root=Workout` does; on a screen narrower
+than 110 columns it asks the prompts instead. (A spellbook that offers these actions is one that
+serves `spellbook.open`.)
+
 **Holes work like snippet placeholders.** After the apply you land on the first hole's
 placeholder, selected (select mode): type and it is replaced. `<Tab>` moves to the next hole,
 `<S-Tab>` back; the message line says where you are, `hole 1 of 3 · field: its first input · type

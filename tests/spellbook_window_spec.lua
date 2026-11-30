@@ -1008,4 +1008,45 @@ describe("sorcerer.spellbook_window", function()
     S.press(form, "<CR>")
     S.wait(function() return last_given().tables == WEIGHT .. "=inline" end)
   end)
+
+  -- ---- the next-step code action ----
+
+  -- the code action the server offers in an aggregate's file for a generator with a root input,
+  -- as the real server sends it
+  local function step_action()
+    return { { title = "Spellbook: Persistence for Workout", kind = "",
+      command = { title = "Spellbook: Persistence for Workout", command = "spellbook.open",
+        arguments = { "persistence", { root = "Workout" }, true } } } }
+  end
+
+  -- start on the aggregate's file, the server offering the step action there
+  local function start_on_aggregate()
+    start({ ["spellbook.generators"] = with_persistence, ["spellbook.form"] = persistence_form({ value = "" }) })
+    local file = root .. "/src/features/workouts/domain/workout.rs"
+    vim.fn.mkdir(vim.fs.dirname(file), "p")
+    vim.fn.writefile({ "pub struct Workout {}" }, file)
+    vim.fn.writefile({ vim.json.encode(step_action()) }, vim.env.FAKE_LSP_REPLIES .. "/textDocument_codeAction.json")
+    vim.cmd.edit(file)
+    S.wait(function() return vim.tbl_contains(vim.lsp.get_clients({ bufnr = 0 }), S.clients()[1]) end)
+  end
+
+  it("step_action_opens_the_window_with_the_root", function()
+    start_on_aggregate()
+    vim.lsp.buf.code_action({ apply = true })
+    S.wait(function() local buf = pane("form"); return buf and line_of(buf, "Tables") ~= nil end)
+    -- the form is the generator's, asked with the root as given; the server's own command is not sent
+    assert.equals("Workout", last_given().root)
+    assert.same({}, S.logged(log, "spellbook.open"))
+    assert.truthy(line_of((pane("form")), "workouts"))
+  end)
+
+  it("step_action_on_a_narrow_screen_asks_the_prompts_with_the_root_filled", function()
+    start_on_aggregate()
+    vim.o.columns = 100
+    vim.lsp.buf.code_action({ apply = true })
+    S.wait(function() return #S.logged(log, "spellbook.plan") == 1 end)
+    assert.is_nil(pane("form"))
+    assert.equals("persistence", S.logged(log, "spellbook.plan")[1][1])
+    assert.equals("Workout", S.logged(log, "spellbook.plan")[1][2].root)
+  end)
 end)
