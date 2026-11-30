@@ -355,7 +355,9 @@ end
 local function draw_marks(buf, layout, skip_row)
   for _, mark in ipairs(layout.marks) do
     if mark.row ~= skip_row then
-      if mark.chunks then
+      if mark.line_group then
+        vim.api.nvim_buf_set_extmark(buf, ns, mark.row, 0, { line_hl_group = mark.line_group })
+      elseif mark.chunks then
         vim.api.nvim_buf_set_extmark(buf, ns, mark.row, 0, { virt_text = mark.chunks, virt_text_pos = "eol" })
       else
         vim.api.nvim_buf_set_extmark(buf, ns, mark.row, mark.from, { end_col = mark.to, hl_group = mark.group })

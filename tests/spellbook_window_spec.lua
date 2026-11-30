@@ -555,6 +555,56 @@ describe("sorcerer.spellbook_window", function()
     assert.truthy(select(2, line_of(form, "Feature")):find("projects", 1, true))
   end)
 
+  -- a generator form with a root menu: the choices as the server labels them, what was read of
+  -- the chosen root (or why none was), and a text input after it
+  local function root_form(over)
+    local root_input = vim.tbl_extend("force", {
+      name = "root", label = "Root", help = "The aggregate it works on", control = "menu",
+      choices = { { value = "Exercise", label = "exercises · Exercise" }, { value = "Workout", label = "workouts · Workout" } },
+      allow_new = false, new = false, value = "Workout", default_uses = {}, optional = false, problem = vim.NIL,
+      read = { lines = { "Root        Workout", "Owns        Entry, Set" }, problems = {} },
+    }, over or {})
+    return { inputs = { root_input,
+      { name = "note", label = "Note", help = "A note", control = "text", value = "", default_uses = {}, optional = true, problem = vim.NIL } } }
+  end
+
+  it("root_menu_shows_labels_and_what_was_read", function()
+    start({ ["spellbook.form"] = root_form() })
+    local form = open_form("shape", "Root")
+    local _, line = line_of(form, "Root")
+    assert.truthy(line:find("workouts · Workout", 1, true), line)
+    assert.truthy(line_of(form, "Owns        Entry, Set"))
+  end)
+
+  it("root_preselected_from_here_is_sent_to_plan", function()
+    start({ ["spellbook.form"] = root_form() })
+    open_form("shape", "Root")
+    S.wait(function() return #S.logged(log, "spellbook.plan") == 1 end)
+    assert.same({ "shape", { root = "Workout" } }, S.logged(log, "spellbook.plan")[1])
+  end)
+
+  it("read_block_is_skipped_by_tab", function()
+    start({ ["spellbook.form"] = root_form() })
+    local form, win = open_form("shape", "Root")
+    vim.api.nvim_set_current_win(win)
+    assert.equals("root/input", focused())
+    S.press(form, "<Tab>")
+    assert.equals("note/input", focused())
+    S.press(form, "<S-Tab>")
+    assert.equals("root/input", focused())
+    S.press(form, "j")
+    assert.equals("note/input", focused())
+  end)
+
+  it("not_read_root_shows_its_sentence", function()
+    local why = "src/features/plans/domain/plan.rs: holds two roots, Plan and Routine: keep one aggregate per file"
+    start({ ["spellbook.form"] = root_form({ value = "Plan", read = vim.NIL, not_read = why }) })
+    local form = open_form("shape", "Root")
+    S.wait(function() return line_of(form, "Problem: " .. why:sub(1, 40)) ~= nil end)
+    assert.is_nil(line_of(form, "Owns"))
+    S.wait(function() return line_of((pane("preview")), "holds two roots") ~= nil end)
+  end)
+
   it("enter_with_a_problem_does_not_apply", function()
     local problem = '"te" is not a kind: choose bool, int, reference or text.'
     start({ ["spellbook.form"] = shape_form({ fields = { value = "name:te", items = { item("name", "te", "", {}, problem) },
