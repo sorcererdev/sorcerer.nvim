@@ -1,14 +1,19 @@
--- `:Spellbook new` as one window: three plain floats side by side and a key line under them.
+-- `:Spellbook new` as one window: the generators across the top, the form and the preview side
+-- by side under them, and a key line at the bottom.
 --
---   ╭ generators ──────╮╭ CRUD ───────────────────────╮╭ preview ─────────────────────╮
---   │> cr              ││Feature   projects ▾  new …  ││+ src/features/projects/…     │
---   │▸ crud    A table ││Model     project            ││~ src/app.rs (+3 −0)          │
---   │                  ││Fields    Name   Kind   ?    ││1 hole to fill                │
---   ╰──────────────────╯╰─────────────────────────────╯╰──────────────────────────────╯
+--   ╭ generators ───────────────────────────────────────────────────────────────╮
+--   │> cr                                                                       │
+--   │▸ crud       A whole resource from its fields: domain type, migration, …   │
+--   ╰───────────────────────────────────────────────────────────────────────────╯
+--   ╭ CRUD ───────────────────────────────╮╭ preview ───────────────────────────╮
+--   │Feature   projects ▾  new …          ││+ src/features/projects/…          │
+--   │Model     project                    ││~ src/app.rs (+3 −0)                │
+--   │Fields    Name   Kind   ?            ││1 hole to fill                      │
+--   ╰─────────────────────────────────────╯╰────────────────────────────────────╯
 --    Enter apply · Tab next · S-Tab previous · i edit · … · C-o full review · Esc close
 --
--- The left pane lists the project's generators, the ones you applied lately first
--- (spellbook_recent.lua), narrowed as you type on its `>` line. The middle one is the form the
+-- The top pane lists the project's generators, the ones you applied lately first
+-- (spellbook_recent.lua), narrowed as you type on its `>` line. The left one below is the form the
 -- server describes for the picked generator (`spellbook.form`, drawn by spellbook_form.lua). The
 -- right one is the plan, made again 250 ms after each change: `spellbook.form` with the inputs
 -- you edited, then `spellbook.plan` with every value of its reply. While an input has a problem
@@ -55,20 +60,25 @@ local function here_in(root)
   return name:sub(#root + 2)
 end
 
--- Where each pane goes: the three panes side by side, centred, the key line under them.
-local function geometry()
+-- Where each pane goes for COUNT generators: the generators across the top, as tall as the list
+-- up to a third of the space; the form and the preview side by side under them, the form a little
+-- narrower; the key line at the bottom. With 160 columns, 40 lines and 22 generators: the list is
+-- 11 lines (it scrolls), the form 69 columns and the preview 85, both 21 lines.
+local function geometry(count)
   local width = math.min(vim.o.columns - 4, 200)
-  local height = math.max(8, math.min(vim.o.lines - 6, 30))
-  local list_width = 30
-  local form_width = math.max(46, math.floor((width - list_width) * 0.45))
-  local preview_width = math.max(20, width - list_width - form_width - 6)
+  local height = math.max(14, math.min(vim.o.lines - 6, 40))
+  local list_height = math.max(4, math.min(count + 1, math.floor(height / 3)))
+  local below = height - list_height - 2
+  local form_width = math.max(46, math.floor((width - 2) * 0.45))
+  local preview_width = math.max(20, width - form_width - 2)
   local row = math.max(0, math.floor((vim.o.lines - height - 3) / 2))
   local col = math.max(0, math.floor((vim.o.columns - width) / 2))
+  local below_row = row + list_height + 2
   return {
-    generators = { row = row, col = col, width = list_width, height = height },
-    form = { row = row, col = col + list_width + 2, width = form_width, height = height },
-    preview = { row = row, col = col + list_width + form_width + 4, width = preview_width, height = height },
-    keys = { row = row + height + 2, col = col, width = width, height = 1 },
+    generators = { row = row, col = col, width = width, height = list_height },
+    form = { row = below_row, col = col, width = form_width, height = below },
+    preview = { row = below_row, col = col + form_width + 2, width = preview_width, height = below },
+    keys = { row = below_row + below + 2, col = col, width = width, height = 1 },
   }
 end
 
@@ -76,7 +86,7 @@ local TITLES = { generators = " generators ", form = " form ", preview = " previ
 
 -- Open the four floats of STATE: a scratch buffer each, marked with its pane's name.
 local function open_panes(state)
-  for name, place in pairs(geometry()) do
+  for name, place in pairs(geometry(#state.generators)) do
     local buf = vim.api.nvim_create_buf(false, true)
     vim.bo[buf].bufhidden = "wipe"
     vim.b[buf].spellbook_pane = name
@@ -187,8 +197,10 @@ end
 -- The list's lines under the search line: one generator each, `▸` on the selected one.
 local function list_lines(state)
   local lines = {}
+  local id_width = 0
+  for _, generator in ipairs(state.matches) do id_width = math.max(id_width, #generator.id) end
   for i, generator in ipairs(state.matches) do
-    local id = generator.id .. string.rep(" ", math.max(1, 10 - #generator.id))
+    local id = generator.id .. string.rep(" ", id_width + 2 - #generator.id)
     table.insert(lines, (i == state.selected and "▸ " or "  ") .. id .. " " .. (generator.summary or ""))
   end
   return lines
