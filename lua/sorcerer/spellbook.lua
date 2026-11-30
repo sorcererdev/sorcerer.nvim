@@ -33,7 +33,10 @@ function M.attach(buf)
     cmd = opts.cmd,
     root_dir = root,
     -- the command of the server's quick fixes: the editor runs it, not the server
-    commands = { ["spellbook.fix"] = function(cmd, ctx) M.fix(cmd.arguments and cmd.arguments[1], ctx) end },
+    commands = {
+      ["spellbook.fix"] = function(cmd, ctx) M.fix(cmd.arguments and cmd.arguments[1], ctx) end,
+      ["spellbook.model"] = function(cmd, ctx) M.model(cmd.arguments and cmd.arguments[1], ctx) end,
+    },
   }, { bufnr = buf })
 end
 
@@ -651,6 +654,32 @@ function M.holes()
   end)
 end
 
+-- ---- what spellbook read ----
+
+-- The path of buffer BUF under its project root, with `/`, as the server names a file.
+local function project_path(buf, root)
+  local name = vim.fs.normalize(vim.api.nvim_buf_get_name(buf))
+  local prefix = vim.fs.normalize(root) .. "/"
+  return name:sub(1, #prefix) == prefix and name:sub(#prefix + 1) or name
+end
+
+-- What the server read in an aggregate: the float, or the sentence on the end line when the file
+-- is not read as one (or the server stops). WHAT is an aggregate's name (`Workout`,
+-- `workouts::Workout`) or a project-relative path; nil reads the current file. `show = false`
+-- keeps the server from also sending the screen as a message, since it is drawn here. CTX is the
+-- code action's (the client and buffer it came from).
+function M.model(what, ctx)
+  local buf = ctx and ctx.bufnr or vim.api.nvim_get_current_buf()
+  local client = (ctx and ctx.client_id and vim.lsp.get_client_by_id(ctx.client_id)) or client_here()
+  if not client then return say("spellbook: open a file in the project first", vim.log.levels.WARN) end
+  what = (what and what ~= "") and what or project_path(buf, client.config.root_dir)
+  command(client, "spellbook.model", { what, false }, function(reply)
+    if reply.stop then return say("spellbook: " .. reply.stop, vim.log.levels.WARN) end
+    if reply.not_aggregate then return say("spellbook: " .. reply.not_aggregate) end
+    require("sorcerer.spellbook_read").show(reply)
+  end)
+end
+
 -- OPTS is the `spellbook` table of setup.
 function M.setup(o)
   opts = o
@@ -660,6 +689,7 @@ function M.setup(o)
     if sub == "check" then return M.check(c.fargs) end
     if sub == "holes" then return M.holes() end
     if sub == "sync" then return M.sync() end
+    if sub == "model" then return M.model(c.fargs[1]) end
     if sub == "fix" then
       local given = {}
       for _, arg in ipairs(c.fargs) do
@@ -668,12 +698,12 @@ function M.setup(o)
       end
       return M.fix_here(given)
     end
-    say("spellbook: use `:Spellbook new [generator] [input=value…]`, `:Spellbook fix [input=value…]`, `:Spellbook sync`, `:Spellbook check [file…]` or `:Spellbook holes`", vim.log.levels.WARN)
+    say("spellbook: use `:Spellbook new [generator] [input=value…]`, `:Spellbook fix [input=value…]`, `:Spellbook sync`, `:Spellbook model [name]`, `:Spellbook check [file…]` or `:Spellbook holes`", vim.log.levels.WARN)
   end, {
     nargs = "*",
     complete = function(lead, line)
       if not line:match("^%s*Spellbook%s+%S*$") then return {} end
-      return vim.tbl_filter(function(s) return vim.startswith(s, lead) end, { "new", "fix", "sync", "check", "holes" })
+      return vim.tbl_filter(function(s) return vim.startswith(s, lead) end, { "new", "fix", "sync", "model", "check", "holes" })
     end,
     desc = "spellbook: write a generator's files",
   })

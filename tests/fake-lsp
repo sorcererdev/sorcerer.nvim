@@ -21,6 +21,10 @@
 # it serves spellbook.form. A spellbook.form is answered from
 # $FAKE_LSP_REPLIES/spellbook_form_by_given.json when it exists: a list of {"given": {...},
 # "reply": {...}}, the first whose given equals the command's inputs; else as any command.
+# A spellbook.model is answered from workspace_executeCommand_spellbook.model_<first argument>.json
+# first (the name or path with "/" written "__": Workout, src__features__workouts__domain__workout.rs),
+# else from workspace_executeCommand_spellbook.model.json. The code actions of a file are
+# textDocument_codeAction.json, as for any request.
 import json
 import os
 import sys
@@ -71,6 +75,12 @@ def reply_for(method, params):
                 if (case["given"] or {}) == given:
                     return case["reply"]
         base = "workspace_executeCommand_" + params["command"]
+        if params["command"] == "spellbook.model":
+            asked = (params.get("arguments") or [None])[0]
+            if isinstance(asked, str):
+                named = canned(base + "_" + asked.replace("/", "__") + ".json")
+                if named is not None:
+                    return named
         last = (params.get("arguments") or [None])[-1]
         if isinstance(last, str):
             named = canned(base + "_" + last + ".json")

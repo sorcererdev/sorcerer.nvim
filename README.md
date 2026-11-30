@@ -345,6 +345,18 @@ With `[spellbook] sync_on_save = false` in `.sorcerer/config.toml` a stale block
 float shows each file as `~ path (region modules: +1 −0)` with its hunks, `<CR>` lands it as a
 fix does, and nothing to do says `spellbook: regions up to date`.
 
+**What spellbook read in an aggregate.** In a project whose pack declares its domain model
+(`.sorcerer/spellbook/model.toml`; it needs a spellbook that serves `spellbook.model`), a file where an aggregate lives lists a code
+action, `Spellbook: what I read in Workout` (`vim.lsp.buf.code_action()`). It opens a float, ` spellbook:
+what I read in Workout `, with the root, its fields, its owner, what it owns and refers to, and its
+public methods; anything spellbook could not understand follows under `problems:`, each as
+`Type.field: why`. `q` or `<Esc>` closes it. In a file under the roots that does not read as an
+aggregate, the action is `Spellbook: why workout.rs is not read as an aggregate`, and the reason
+is said on the message line (`spellbook: holds two roots, Workout and Plan: keep one aggregate per
+file`). `:Spellbook model` does the same for the current file; `:Spellbook model Workout` (or
+`workouts::Workout`, when two features have a `Workout`) reads an aggregate by name from any file.
+It is read from the buffer as it is now, saved or not.
+
 **Holes work like snippet placeholders.** After the apply you land on the first hole's
 placeholder, selected (select mode): type and it is replaced. `<Tab>` moves to the next hole,
 `<S-Tab>` back; the message line says where you are, `hole 1 of 3 · field: its first input · type
