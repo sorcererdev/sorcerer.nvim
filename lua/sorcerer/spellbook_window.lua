@@ -15,7 +15,7 @@
 --   │                                                        ││                                    │
 --   │Problem: Choose what "owner" points to.                 ││                                    │
 --   ╰────────────────────────────────────────────────────────╯╰────────────────────────────────────╯
---    type to edit · Enter edit · c clear · Tab/h/l next cell · j/k row · … · C-s apply · Esc close
+--    i/Enter edit · c clear · Tab/h/l next cell · j/k row · … · C-s apply · Esc close
 --
 -- The top pane lists the project's generators, the ones you applied lately first
 -- (spellbook_recent.lua), narrowed as you type on its `>` line. The left one below is the form the
@@ -28,8 +28,10 @@
 -- The form moves field to field, never a character at a time: the cursor sits at the start of a
 -- plain input's value or of a table cell, highlighted (spellbook_form.lua's stops). Tab, j/k and
 -- the arrows move; in a table h/l move cell to cell and skip the cells that do not apply. A text
--- field is typed in place when you press a printable key, Enter, `i` or `c`; finishing it with
--- Enter moves on, and arriving at a menu opens it. In a table, `a` adds a row and walks it: Name,
+-- field is typed in place only on an explicit key, as in a normal buffer: `i` or Enter (the value
+-- kept, the cursor at its end), `A`, or `c`, `cc`, `S` (the value cleared); any other printable
+-- key does nothing. Finishing it with Enter moves on, arriving at a menu opens it, and arriving
+-- at a text cell that wants a value leaves the cursor on it in normal mode. In a table, `a` adds a row and walks it: Name,
 -- Enter opens Kind, a reference opens Points to, then the cursor waits on `+ add a field`.
 local M = {}
 
@@ -484,7 +486,7 @@ local function on_typed(state)
 end
 
 -- Start typing at the stop AT: after its value (HOW `i`), over it (`c`), or over it with FIRST,
--- the printable key you pressed, as its first character. FRESH marks the Name of a row just added.
+-- FIRST as its first character (unused by the keys now). FRESH marks the Name of a row just added.
 local function start_typing(state, at, how, first, fresh)
   local buf, win = state.bufs.form, state.wins.form
   -- a picker that answers late may have left another window current
@@ -570,8 +572,8 @@ leave_table = function(state, name)
 end
 
 -- Arrive at the stop AT by finishing the field before it: a menu opens; a cell that still wants
--- a value opens its suggestions (Points to after picking `reference`), or starts typing when it
--- has none; anything else just has the cursor.
+-- a value opens its suggestions (Points to after picking `reference`); anything else, a text
+-- cell included, just has the cursor in normal mode.
 arrive = function(state, at)
   if not at then return end
   move_to(state, at)
@@ -579,7 +581,6 @@ arrive = function(state, at)
   if kind == "menu" then return open_at(state, at) end
   if not (column and form.needs_value(column, form.items(state.form, input)[at.item])) then return end
   if kind == "suggested" then return open_at(state, at) end
-  if kind == "text" then start_typing(state, at, "c") end
 end
 
 -- While typing, the cursor stays on the text: off its line ends the typing, into the prefix or
@@ -644,23 +645,28 @@ local function act(state, key)
   if key ~= "<Space>" then start_typing(state, at, "i") end
 end
 
--- A printable KEY (or `c`, which clears) on a text field or cell, a suggested one too, starts
--- typing there, the key its first character; `c` on a menu opens it.
-local function type_key(state, key)
+-- `c`, `cc` or `S`: clear a text field or cell and start typing; on a menu or suggested cell, open it.
+local function clear_key(state)
   local at = current_stop(state)
   if not at then return end
   local kind = kind_of(state, at)
-  if kind == "text" or kind == "suggested" then return start_typing(state, at, "c", key ~= "c" and key or nil) end
-  if kind == "menu" and key == "c" then open_at(state, at) end
+  if kind == "text" then return start_typing(state, at, "c") end
+  if kind == "menu" or kind == "suggested" then open_at(state, at) end
 end
 
--- `a`: in a table, add a row; on a plain text input, type after its value.
+-- `a`: in a table, add a row; on a plain text input, type after its value. `A`: type after the
+-- value of a text field or cell.
 local function a_key(state)
   local at = current_stop(state)
   if not at then return end
   local kind, input = kind_of(state, at)
   if at.what ~= "input" then return add_row(state, input) end
   if kind == "text" then start_typing(state, at, "i") end
+end
+
+local function append_key(state)
+  local at = current_stop(state)
+  if at and kind_of(state, at) == "text" then start_typing(state, at, "i") end
 end
 
 -- `dd`: remove the row under the cursor, the cursor staying on that line's place: the row that
@@ -685,9 +691,8 @@ local function tab(state, by)
   move_to(state, state.layout.stops[1])
 end
 
--- the keys that are no printable key to type with: they move, edit, add, remove, close, or are
--- Neovim's own (`:`)
-local NOT_TYPED = { h = true, j = true, k = true, l = true, i = true, c = true, a = true, d = true, q = true, [":"] = true }
+-- the printable keys that keep their meaning; every other printable key does nothing
+local KEPT = { h = true, j = true, k = true, l = true, i = true, c = true, a = true, A = true, S = true, d = true, q = true, [":"] = true }
 
 -- defined below
 local when_shown, apply, full_review
@@ -699,9 +704,13 @@ form_keys = function(state)
   vim.bo[buf].modifiable = false
   for byte = 33, 126 do
     local key = string.char(byte)
-    if not NOT_TYPED[key] then map("n", key, function() type_key(state, key) end) end
+    if not KEPT[key] then map("n", key, "<Nop>") end
   end
-  map("n", "c", function() type_key(state, "c") end)
+  -- not nowait, so `cc` can follow `c`
+  map("n", "c", function() clear_key(state) end, { nowait = false })
+  map("n", "cc", function() clear_key(state) end, { nowait = false })
+  map("n", "S", function() clear_key(state) end)
+  map("n", "A", function() append_key(state) end)
   map("n", "i", function() act(state, "i") end)
   map("n", "<CR>", function() act(state, "<CR>") end)
   map("n", "<Space>", function() act(state, "<Space>") end)
@@ -774,11 +783,11 @@ end
 -- the keys the window lists, by what has the cursor; the form's are put together per field
 local MOVE_IN_TABLE = "Tab/h/l next cell · j/k row · a add a field · dd remove"
 local FORM_KEYS = {
-  text = "type to edit · Enter edit · c clear · Tab/j/k move",
+  text = "i/Enter edit · c clear · Tab/j/k move",
   menu = "Enter/Space choose · Tab/j/k move",
-  text_cell = "type to edit · Enter edit · c clear · " .. MOVE_IN_TABLE,
+  text_cell = "i/Enter edit · c clear · " .. MOVE_IN_TABLE,
   menu_cell = "Enter/Space choose · " .. MOVE_IN_TABLE,
-  suggested_cell = "Enter/Space pick · type to edit · " .. MOVE_IN_TABLE,
+  suggested_cell = "Enter/Space/i pick · " .. MOVE_IN_TABLE,
   checkbox = "Space toggle · " .. MOVE_IN_TABLE,
   add = "Enter/a add a field · Tab/j/k move",
 }

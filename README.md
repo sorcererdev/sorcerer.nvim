@@ -250,7 +250,7 @@ only the keys that work on what the cursor is on.
 │                                                        ││                                    │
 │Problem: Choose what "owner" points to.                 ││                                    │
 ╰────────────────────────────────────────────────────────╯╰────────────────────────────────────╯
- type to edit · Enter edit · c clear · Tab/h/l next cell · j/k row · a add a field · dd remove · C-s apply · …
+ i/Enter edit · c clear · Tab/h/l next cell · j/k row · a add a field · dd remove · C-s apply · …
 ```
 
 - **Generators.** The project's generators, the ones you applied lately in this project first
@@ -263,8 +263,10 @@ only the keys that work on what the cursor is on.
   `<Tab>`/`<S-Tab>`, `j`/`k` and the arrows move (`<S-Tab>` from the first field goes to the
   generators). Under the form is the focused field's help, or `Problem: <sentence>` when it has a
   problem.
-  - A **text field** is typed in place: any printable key starts typing with that key, `<CR>` or
-    `i` types after the value, `c` types over it. `<CR>` or `<Tab>` keeps it and moves on;
+  - A **text field** is typed in place, but only on an explicit key, as in a normal buffer: `<CR>`
+    or `i` types after the value (so does `A`), `c`, `cc` or `S` clears it and types. Any other
+    printable key does nothing. Arriving at a text cell that wants a value leaves it in normal
+    mode: press `i` or `<CR>`. `<CR>` or `<Tab>` keeps it and moves on;
     `<Esc>` keeps it and stays.
   - A **menu** opens `vim.ui.select` on `<CR>`, `<Space>` or `i`, showing each choice's label.
     Arriving at a menu by finishing the field before it opens it. When it takes a new name its
@@ -272,7 +274,7 @@ only the keys that work on what the cursor is on.
     label's word (`reference`); the text gets the value (`ref`).
   - A **suggested cell** (Points to) opens `vim.ui.select` over what spellbook suggests (the
     features the project has) and `other…`, which asks for any other name. `<CR>`, `<Space>` or
-    `i` open it, and so does arriving at an empty one; a printable key types in place instead.
+    `i` open it, and so does arriving at an empty one.
   - A **list** (the fields of a model) is a table: a column per part, then a checkbox column per
     flag, in the pack's words (`Name  Kind  Points to  Unique  Optional`). A cell that does not
     apply to its row (Points to on a text field, Unique on a reference) is blank and skipped.
