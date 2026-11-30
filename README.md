@@ -229,35 +229,79 @@ line. It is off by default, calls no model and needs no key. Install it as you d
 require("sorcerer").setup({ spellbook = { enabled = true } })
 ```
 
-`:Spellbook new [generator] [input=value…]` opens **the spellbook window**: three floats side by
-side, the generators, the form and the plan, and a key line under them.
+`:Spellbook new [generator] [input=value…]` opens **the spellbook window**: the generators across
+the top, the form and the plan side by side under them, and a key line at the bottom that lists
+only the keys that work on what the cursor is on.
+
+```
+╭ generators ─────────────────────────────────────────────────────────────────────────────────╮
+│> cr                                                                                         │
+│▸ crud       A whole resource from its fields: domain type, migration, …                     │
+╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ CRUD ──────────────────────────────────────────────────╮╭ preview ───────────────────────────╮
+│Feature    projects ▾  new · will be created            ││+ src/features/projects/…          │
+│Model      project                                      ││~ src/app.rs (+3 −0)                │
+│Plural     projects  follows model                      ││1 hole to fill                      │
+│Fields     Name   Kind       Points to  Unique  Optional││                                    │
+│           title  text                  [x]     [ ]     ││                                    │
+│           owner  reference                     [ ]     ││                                    │
+│           + add a field (a)                            ││                                    │
+│Page size  50                                           ││                                    │
+│                                                        ││                                    │
+│Problem: Choose what "owner" points to.                 ││                                    │
+╰────────────────────────────────────────────────────────╯╰────────────────────────────────────╯
+ i/Enter edit · c clear · Tab/h/l next cell · j/k row · a add a field · dd remove · C-s apply · …
+```
 
 - **Generators.** The project's generators, the ones you applied lately in this project first
   (kept in `stdpath("state")/sorcerer/recent.json`, a sort order only). Type on the `>` line to
   narrow them (`<C-n>`/`<C-p>` or the arrows move the `▸`), `<CR>` picks one. Naming the
   generator skips this.
-- **The form**, as spellbook describes it (sorcerer 0.9's `spellbook.form`): one line per input,
-  its label left and its value right, the focused input's help under the form. The control comes
-  from the input's type. A text value is typed in place: `i` after it, `c` over it, `<Esc>` or
-  `<CR>` keeps it. A menu (`i`) opens `vim.ui.select`; when it takes a new name its last item is
-  `new…`, and a new value shows `new · will be created`. A list is a row editor: one line per
-  row, a column per part; `a` adds a row and asks its first part, `i` on a part edits it (a menu
-  part picks, a part with suggestions offers them, then free text), `dd` removes a row and
-  `<Space>` toggles its `?` (`[x]` optional). The rows are the input's comma text
-  (`title:text,notes:text?`), the same value as `fields="…"` on the command line. A default that
-  reads an earlier input (`plural` from `model`) shows `follows model` and changes with it until
-  you type over it; `input=value` words you gave count as typed. An input you empty (or set to
-  `(none)`) is sent empty: an optional one stays empty over its default, a required one is
-  missing. A row edit while the text holds a half-typed item keeps that item and the ones after
-  it. `<Tab>`/`<S-Tab>` move between the inputs.
+- **The form**, as spellbook describes it (sorcerer 0.10's `spellbook.form`): one line per input,
+  its label left and its value right. The control comes from the input's type. The cursor moves
+  field to field, never a character at a time, and the field it is on is highlighted:
+  `<Tab>`/`<S-Tab>`, `j`/`k` and the arrows move (`<S-Tab>` from the first field goes to the
+  generators). Under the form is the focused field's help, or `Problem: <sentence>` when it has a
+  problem.
+  - A **text field** is typed in place, but only on an explicit key, as in a normal buffer: `<CR>`
+    or `i` types after the value (so does `A`), `c`, `cc` or `S` clears it and types. Any other
+    printable key does nothing. Arriving at a text cell that wants a value leaves it in normal
+    mode: press `i` or `<CR>`. `<CR>` or `<Tab>` keeps it and moves on;
+    `<Esc>` keeps it and stays.
+  - A **menu** opens `vim.ui.select` on `<CR>`, `<Space>` or `i`, showing each choice's label.
+    Arriving at a menu by finishing the field before it opens it. When it takes a new name its
+    last item is `new…`, and a new value shows `new · will be created`. A Kind cell shows its
+    label's word (`reference`); the text gets the value (`ref`).
+  - A **suggested cell** (Points to) opens `vim.ui.select` over what spellbook suggests (the
+    features the project has) and `other…`, which asks for any other name. `<CR>`, `<Space>` or
+    `i` open it, and so does arriving at an empty one.
+  - A **list** (the fields of a model) is a table: a column per part, then a checkbox column per
+    flag, in the pack's words (`Name  Kind  Points to  Unique  Optional`). A cell that does not
+    apply to its row (Points to on a text field, Unique on a reference) is blank and skipped.
+    `<Tab>`, `h`/`l` and the arrows move cell to cell, then to the next row, then to
+    `+ add a field`, then to the next input; `j`/`k` move row to row. `<Space>` or `<CR>` toggles
+    a checkbox. `a` anywhere in the table, or `<CR>` on `+ add a field`, adds a row and walks it:
+    type its Name, `<CR>` opens Kind, picking `reference` opens Points to's picker, and the cursor
+    then waits on `+ add a field` for the next one (`<CR>` again). Finishing an empty Name on a
+    new row removes it and leaves the table. `dd` removes the row under the cursor. A row with a
+    problem has its Name underlined. Columns are as wide as their widest cell and change only
+    when you finish a cell.
+  - The table and the comma text are one value: `title:text:unique,project:ref:projects,notes:text?`,
+    the same as `fields="…"` on the command line. Picking a kind clears a cell that stops
+    applying. A cell takes no `,`, `:` or `?`, which would split the text. Leaving the form while
+    you type (a click in another pane) keeps what you typed.
+  - A default that reads an earlier input (`plural` from `model`) shows `follows model` and
+    changes with it until you type over it; `input=value` words you gave count as typed. An input
+    you empty (or set to `(none)`) is sent empty: an optional one stays empty over its default, a
+    required one is missing.
 - **The plan**, made again 250 ms after each change: each file as `+ path (N lines)` or `~ path
-  (+3 −1)` and the holes to fill. While an input has a problem (a required one empty, a row cut
-  mid-type) or the plan stops, the preview shows that sentence instead, and `<CR>` says it
-  rather than applying. A `<CR>` that waits for the plan is dropped by any change you make
-  meanwhile.
+  (+3 −1)` and the holes to fill. While an input has a problem (a required one empty, a row with
+  no kind) or the plan stops, the preview shows that sentence instead, and `<C-s>` says it rather
+  than applying. A `<C-s>` that waits for the plan is dropped by any change you make meanwhile.
 
-`<CR>` applies, `<C-o>` opens the plan in the full review float (every new file's text, every
-hunk) to apply from there, `<Esc>` or `q` closes. On a screen under 110 columns, with
+`<C-s>` in the form (or `<CR>` in the preview) applies, `<C-o>` opens the plan in the full review
+float (every new file's text, every hunk) to apply from there, `<Esc>` or `q` closes. (`<CR>` in
+the form edits, so applying has its own key there.) On a screen under 110 columns, with
 `spellbook.window = false`, or with a spellbook older than 0.9, `:Spellbook new` asks each input
 with `vim.ui.select` and `vim.ui.input` instead (so your picker plugin shows them; an enum that
 takes new names offers `new…`, or asks the name when there is no choice yet) and shows the

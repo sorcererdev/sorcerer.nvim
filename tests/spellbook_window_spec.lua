@@ -17,30 +17,59 @@ local generators = {
   generator("shape", "Shape", "A table of a feature"),
 }
 
--- the form of `shape` as the server describes it (the reply of Task 6, cut down)
+-- the kinds a field can hold, with the labels the table gives them
+local KINDS = {
+  { value = "bool", label = "bool: yes or no" },
+  { value = "int", label = "int: a whole number" },
+  { value = "ref", label = "reference: points to a row in another table" },
+  { value = "text", label = "text: words" },
+}
+
+-- one item of the fields input as the server reads it
+local function item(name, kind, target, flags, problem)
+  return { parts = { name = name, kind = kind, target = target or "" },
+    flags = vim.tbl_extend("force", { unique = false, optional = false }, flags or {}), problem = problem or vim.NIL }
+end
+
+-- the form of `shape` as the server describes it (the `spellbook.form` reply of sorcerer 0.10, cut down)
 local function shape_form(over)
   local inputs = {
     { name = "feature", label = "Feature", help = "The feature it belongs to", control = "menu",
-      choices = { "accounts", "billing" }, allow_new = true, new = false, value = "billing",
+      choices = { { value = "accounts" }, { value = "billing" } }, allow_new = true, new = false, value = "billing",
       default_uses = {}, optional = false, problem = vim.NIL },
     { name = "model", label = "Model", help = "One thing the table holds", control = "text",
       value = "task", default_uses = {}, optional = false, problem = vim.NIL },
     { name = "plural", label = "Plural", help = "The table's name", control = "text",
       value = "tasks", default_uses = { "model" }, optional = false, problem = vim.NIL },
-    { name = "fields", label = "Fields", help = "The columns, name:kind", control = "rows", flag = "optional",
+    { name = "fields", label = "Fields", help = "The fields each model has, one per row.", control = "rows",
+      format = "Write each as name:kind[:target][:unique][?], separated by commas.",
       parts = {
-        { name = "name", label = "Name", help = vim.NIL, control = "text", required = true },
-        { name = "kind", label = "Kind", help = vim.NIL, control = "menu", choices = { "int", "text" }, required = true },
-        { name = "extra", label = "Extra", help = "unique, or for a ref the table it points to", control = "text",
-          suggest = { "unique", "accounts" }, required = false },
+        { name = "name", label = "Name", help = "What the field is called, such as title or due_on.", control = "text", required = true },
+        { name = "kind", label = "Kind", help = "What the field holds.", control = "menu", choices = KINDS, required = true },
+        { name = "target", label = "Points to", help = "The table this field refers to, such as projects.", control = "text",
+          suggest = { { value = "people" }, { value = "projects" } }, required = true, applies_when = { kind = { "ref" } } },
       },
-      items = { { parts = { name = "title", kind = "text", extra = "" }, optional = false } },
+      flags = {
+        { name = "unique", word = "unique", label = "Unique", help = "No two of your rows may have the same value here.",
+          applies_when = { kind = { "text", "int" } } },
+        { name = "optional", label = "Optional", help = "The field may be left empty." },
+      },
+      items = { item("title", "text") },
       value = "title:text", default_uses = {}, optional = false, problem = vim.NIL },
+    { name = "page_size", label = "Page size", help = "Rows per page", control = "text",
+      value = "50", default_uses = {}, optional = false, problem = vim.NIL },
   }
   for _, input in ipairs(inputs) do
     for key, value in pairs((over or {})[input.name] or {}) do input[key] = value end
   end
   return { inputs = inputs }
+end
+
+-- the three rows the spec joins: a unique title, a reference to projects, optional notes
+local THREE = "title:text:unique,project:ref:projects,notes:text?"
+local function three_rows()
+  return { items = { item("title", "text", "", { unique = true }), item("project", "ref", "projects"),
+    item("notes", "text", "", { optional = true }) }, value = THREE }
 end
 
 local plan = {
@@ -152,6 +181,26 @@ describe("sorcerer.spellbook_window", function()
     assert.equals("src/b.py", asked[3])
   end)
 
+  -- the given of the last `spellbook.form` asked
+  local function last_given() local all = S.logged(log, "spellbook.form"); return all[#all] and all[#all][2] or {} end
+
+  -- what the form's cursor is on, as `input/what/item/column`: `fields/item/2/kind`, `model/input`
+  local function focused()
+    local f = window.focused()
+    if not f then return nil end
+    return table.concat(vim.tbl_filter(function(x) return x ~= nil end,
+      { f.input, f.what, f.item and tostring(f.item) or nil, f.column }), "/")
+  end
+
+  -- put the form's cursor on the line holding TEXT, under the header's COLUMN_LABEL when given
+  local function cursor_on(form, win, text, column_label)
+    vim.api.nvim_set_current_win(win)
+    local row = line_of(form, text)
+    local col = column_label and (select(2, line_of(form, "Fields")):find(column_label, 1, true) - 1) or 0
+    vim.api.nvim_win_set_cursor(win, { row, col })
+    vim.api.nvim_exec_autocmds("CursorMoved", { buffer = form })
+  end
+
   it("window_form_draws_controls_from_reply", function()
     start({ ["spellbook.form"] = shape_form() })
     local form = open_form("shape", "Fields")
@@ -161,17 +210,284 @@ describe("sorcerer.spellbook_window", function()
     assert.truthy(plural:find("tasks", 1, true))
     assert.truthy(plural:find("follows model", 1, true))
     local _, header = line_of(form, "Fields")
-    for _, label in ipairs({ "Name", "Kind", "Extra", "?" }) do assert.truthy(header:find(label, 1, true), label) end
+    assert.truthy(header:find("Name%s+Kind%s+Points to%s+Unique%s+Optional"), header)
     local _, row = line_of(form, "title")
     assert.truthy(row:find("text", 1, true))
     assert.truthy(row:find("[ ]", 1, true))
+    assert.truthy(line_of(form, "+ add a field (a)"))
     -- the focused input's help under the form
     assert.truthy(line_of(form, "The feature it belongs to"))
     -- the plan gets every value of the form, the ones it made up too
     S.wait(function() return #S.logged(log, "spellbook.plan") == 1 end)
-    assert.same({ "shape", { feature = "billing", model = "task", plural = "tasks", fields = "title:text" } },
+    assert.same({ "shape", { feature = "billing", model = "task", plural = "tasks", fields = "title:text", page_size = "50" } },
       S.logged(log, "spellbook.plan")[1])
     S.wait(function() return line_of((pane("preview")), "+ src/billing/tasks.py (1 lines)") ~= nil end)
+  end)
+
+  it("full words: no ? or ! column, a cell that does not apply is blank", function()
+    start({ ["spellbook.form"] = shape_form({ fields = vim.tbl_extend("force", three_rows(), {
+      problem = 'Choose what "owner" points to.' }) }) })
+    local form = open_form("shape", "Fields")
+    for _, line in ipairs(seen(form)) do
+      assert.falsy(line:find("?", 1, true), line)
+      assert.falsy(line:find("!", 1, true), line)
+    end
+    local _, header = line_of(form, "Fields")
+    local unique_col = header:find("Unique", 1, true)
+    local points_col = header:find("Points to", 1, true)
+    local _, title = line_of(form, "title")
+    local _, project = line_of(form, "project ")
+    local _, notes = line_of(form, "notes")
+    assert.equals("[x]", title:sub(unique_col, unique_col + 2))
+    assert.equals("   ", project:sub(unique_col, unique_col + 2)) -- a reference cannot be unique
+    assert.equals("projects", project:sub(points_col, points_col + 7))
+    assert.equals("[x]", notes:sub(header:find("Optional", 1, true), header:find("Optional", 1, true) + 2))
+  end)
+
+  it("moves field to field, and cell to cell in the table, skipping cells that do not apply", function()
+    start({ ["spellbook.form"] = shape_form({ fields = three_rows() }) })
+    local form, win = open_form("shape", "Fields")
+    vim.api.nvim_set_current_win(win)
+    assert.equals("feature/input", focused())
+    local function press(key, expected)
+      S.press(form, key)
+      assert.equals(expected, focused(), key)
+    end
+    press("j", "model/input")
+    press("<Down>", "plural/input")
+    press("j", "fields/item/1/name")
+    press("<Tab>", "fields/item/1/kind")
+    press("<Tab>", "fields/item/1/unique") -- Points to is not for text
+    press("l", "fields/item/1/optional")
+    press("<Right>", "fields/item/2/name")
+    press("<Tab>", "fields/item/2/kind")
+    press("<Tab>", "fields/item/2/target")
+    press("<Tab>", "fields/item/2/optional") -- a reference cannot be unique
+    press("h", "fields/item/2/target")
+    press("k", "fields/item/1/kind") -- no Points to on row 1: the nearest cell before it
+    press("<S-Tab>", "fields/item/1/name")
+    press("j", "fields/item/2/name")
+    press("j", "fields/item/3/name")
+    press("j", "fields/add")
+    press("j", "page_size/input")
+    press("<S-Tab>", "fields/add")
+    press("<S-Tab>", "fields/item/3/optional")
+    -- the cursor sits at the start of the cell, under its column's label
+    local row, col = unpack(vim.api.nvim_win_get_cursor(win))
+    assert.equals(line_of(form, "notes"), row)
+    assert.equals(select(2, line_of(form, "Fields")):find("Optional", 1, true) - 1, col)
+    -- a motion that lands mid-text is put back on a field
+    vim.api.nvim_win_set_cursor(win, { (line_of(form, "Model")), 12 })
+    vim.api.nvim_exec_autocmds("CursorMoved", { buffer = form })
+    assert.equals("model/input", focused())
+    assert.equals(select(2, line_of(form, "Model")):find("task", 1, true) - 1, vim.api.nvim_win_get_cursor(win)[2])
+  end)
+
+  it("a printable key does nothing; i and Enter start insert keeping the value; c clears and starts insert", function()
+    start({ ["spellbook.form"] = shape_form() })
+    local form, win = open_form("shape", "Model")
+    cursor_on(form, win, "Model")
+    feed("xz")
+    assert.is_nil(window.editing())
+    assert.is_nil(last_given().model)
+    feed("ix<Esc>")
+    S.wait(function() return last_given().model == "taskx" end)
+    cursor_on(form, win, "Plural")
+    feed("<CR>s<CR>")
+    S.wait(function() return last_given().plural == "taskss" end)
+    S.wait(function() return focused() == "fields/item/1/name" end)
+    cursor_on(form, win, "Model")
+    feed("cxercise<Esc>")
+    S.wait(function() return last_given().model == "xercise" end)
+    assert.truthy(select(2, line_of(form, "Model")):find("Model%s+xercise"))
+  end)
+
+  it("auto-advance lands on a text cell in normal mode", function()
+    start({ ["spellbook.form"] = shape_form() })
+    local form, win = open_form("shape", "Fields")
+    cursor_on(form, win, "title")
+    S.pickers({ 3, 2 }) -- reference, then projects
+    feed("aproject<CR>")
+    S.wait(function() return focused() == "fields/add" end)
+    -- a text cell that still wants a value: Kind picked, the next cell is reached in normal mode
+    cursor_on(form, win, "project ", "Name")
+    assert.is_nil(window.editing())
+    feed("xyz")
+    assert.is_nil(window.editing())
+    assert.equals("n", vim.fn.mode())
+  end)
+
+  it("add a field starts insert on Name", function()
+    start({ ["spellbook.form"] = shape_form() })
+    local form, win = open_form("shape", "Fields")
+    cursor_on(form, win, "+ add a field")
+    S.press(form, "a")
+    assert.equals("name", window.editing())
+    feed("<Esc>")
+  end)
+
+  it("adding a field flows: Name, Enter opens Kind, reference opens Points to, then the add line", function()
+    start({ ["spellbook.form"] = shape_form() })
+    local form, win = open_form("shape", "Fields")
+    cursor_on(form, win, "title")
+    local asked = S.pickers({ 3, 2 }) -- reference, then projects
+    feed("aproject<CR>")
+    S.wait(function() return #asked.select == 2 end)
+    assert.equals("Kind", asked.select[1].prompt)
+    assert.same({ "bool: yes or no", "int: a whole number", "reference: points to a row in another table", "text: words" },
+      asked.select[1].shown)
+    -- arriving at Points to opens its picker: the features found, then any other name
+    assert.equals("Points to", asked.select[2].prompt)
+    assert.same({ "people", "projects", "other…" }, asked.select[2].shown)
+    S.wait(function() return focused() == "fields/add" end)
+    S.wait(function() return last_given().fields == "title:text,project:ref:projects" end)
+    -- the Kind cell shows the label's word, the text keeps the value
+    local _, project = line_of(form, "project ")
+    assert.truthy(project:find("project%s+reference%s+projects"), project)
+    -- Enter on the add line adds the next row; a picked text kind needs nothing more
+    asked = S.pickers({ 4 }) -- text
+    feed("<CR>notes<CR>")
+    S.wait(function() return #asked.select == 1 end)
+    S.wait(function() return focused() == "fields/add" end)
+    S.wait(function() return last_given().fields == "title:text,project:ref:projects,notes:text" end)
+  end)
+
+  it("other… on Points to asks for any name", function()
+    start({ ["spellbook.form"] = shape_form({ fields = three_rows() }) })
+    local form, win = open_form("shape", "Fields")
+    cursor_on(form, win, "project ", "Points to")
+    assert.equals("fields/item/2/target", focused())
+    local asked = S.pickers({ 3, "teams" }) -- other…, then a name
+    S.press(form, "<CR>")
+    assert.equals(1, #asked.input)
+    assert.equals("projects", asked.input[1].default)
+    S.wait(function() return last_given().fields == "title:text:unique,project:ref:teams,notes:text?" end)
+  end)
+
+  it("a cell takes no comma, colon or question mark, which would split the text", function()
+    start({ ["spellbook.form"] = shape_form() })
+    local form, win = open_form("shape", "Fields")
+    cursor_on(form, win, "title")
+    feed("cdue,:?on<Esc>")
+    S.wait(function() return last_given().fields == "dueon:text" end)
+  end)
+
+  it("leaving the form while typing keeps the text and ends the typing", function()
+    start({ ["spellbook.form"] = shape_form() })
+    local form, win = open_form("shape", "Model")
+    cursor_on(form, win, "Model")
+    S.press(form, "c")
+    assert.equals("model", window.editing())
+    vim.api.nvim_put({ "x" }, "c", false, true)
+    local _, preview = pane("preview")
+    vim.api.nvim_set_current_win(preview)
+    S.wait(function() return window.editing() == nil end)
+    S.wait(function() return last_given().model == "x" end)
+    assert.is_false(vim.bo[form].modifiable)
+    vim.cmd("stopinsert")
+  end)
+
+  it("a picker answered after the window closed changes nothing and raises nothing", function()
+    start({ ["spellbook.form"] = shape_form() })
+    local form, win = open_form("shape", "Fields")
+    cursor_on(form, win, "title", "Kind")
+    local answer
+    vim.ui.select = function(items, _, cb) answer = function() cb(items[4], 4) end end
+    S.press(form, "<CR>")
+    window.close()
+    assert.has_no.errors(answer)
+  end)
+
+  it("dd on the last row leaves the cursor on the row that took its place", function()
+    start({ ["spellbook.form"] = shape_form({ fields = three_rows() }) })
+    local form, win = open_form("shape", "Fields")
+    cursor_on(form, win, "notes")
+    S.press(form, "dd")
+    assert.equals("fields/add", focused())
+  end)
+
+  it("before any edit, a row's problem is its own item's, an empty item counted", function()
+    local F = require("sorcerer.spellbook_form")
+    local input = shape_form({ fields = { value = "a:text,,b:te",
+      items = { item("a", "text"), item("", "", "", {}, "There is an empty item: remove the extra comma."),
+        item("b", "te", "", {}, '"te" is not a kind') } } }).inputs[4]
+    local f = F.new()
+    assert.equals('"te" is not a kind', F.row_problem(f, input, 3))
+  end)
+
+  it("an edit clears only the cells it stopped applying to", function()
+    local F = require("sorcerer.spellbook_form")
+    local input = shape_form({ fields = { value = "title:text:projects",
+      items = { item("title", "text", "projects", {}, 'clear "projects"') } } }).inputs[4]
+    local f = F.new()
+    F.set_part(f, input, 1, "name", "heading")
+    assert.equals("heading:text:projects", f.given.fields)
+    F.set_part(f, input, 1, "kind", "int")
+    assert.equals("heading:int:projects", f.given.fields)
+    F.set_part(f, input, 1, "kind", "ref")
+    F.set_part(f, input, 1, "kind", "text")
+    assert.equals("heading:text", f.given.fields)
+  end)
+
+  it("Enter on an empty new Name removes the row and leaves the table", function()
+    start({ ["spellbook.form"] = shape_form() })
+    local form, win = open_form("shape", "Fields")
+    cursor_on(form, win, "+ add a field")
+    local asked = S.pickers({})
+    feed("<CR><CR>")
+    S.wait(function() return focused() == "page_size/input" end)
+    assert.equals(0, #asked.select)
+    local rows = vim.tbl_filter(function(l) return l:find("text", 1, true) end, seen(form))
+    assert.equals(1, #rows)
+  end)
+
+  it("Space toggles Unique, dd removes a row, and the table joins to the comma text", function()
+    start({ ["spellbook.form"] = shape_form({ fields = three_rows() }) })
+    local form, win = open_form("shape", "Fields")
+    cursor_on(form, win, "title", "Unique")
+    assert.equals("fields/item/1/unique", focused())
+    S.press(form, "<Space>")
+    S.wait(function() return last_given().fields == "title:text,project:ref:projects,notes:text?" end)
+    S.press(form, "<CR>")
+    S.wait(function() return last_given().fields == THREE end)
+    cursor_on(form, win, "notes")
+    S.press(form, "dd")
+    assert.is_nil(line_of(form, "notes"))
+    S.wait(function() return last_given().fields == "title:text:unique,project:ref:projects" end)
+  end)
+
+  it("picking a kind clears a cell that no longer applies", function()
+    start({ ["spellbook.form"] = shape_form({ fields = three_rows() }) })
+    local form, win = open_form("shape", "Fields")
+    cursor_on(form, win, "project ", "Kind")
+    S.pickers({ 4 }) -- text
+    S.press(form, "<Space>")
+    S.wait(function() return last_given().fields == "title:text:unique,project:text,notes:text?" end)
+  end)
+
+  it("the Problem line says the focused row's sentence, else the field's help", function()
+    local problem = 'Choose what "owner" points to.'
+    start({ ["spellbook.form"] = shape_form({ fields = {
+      items = { item("title", "text"), item("owner", "ref", "", {}, problem) },
+      value = "title:text,owner:ref", problem = problem } }) })
+    local form, win = open_form("shape", "Fields")
+    cursor_on(form, win, "owner")
+    vim.api.nvim_exec_autocmds("CursorMoved", { buffer = form })
+    S.wait(function() return line_of(form, "Problem: " .. problem) ~= nil end)
+    cursor_on(form, win, "Model")
+    vim.api.nvim_exec_autocmds("CursorMoved", { buffer = form })
+    assert.is_nil(line_of(form, "Problem:"))
+    assert.truthy(line_of(form, "One thing the table holds"))
+  end)
+
+  it("a row edit keeps the items the server did not read", function()
+    start({ ["spellbook.form"] = shape_form({ fields = {
+      value = "title:text,name:te,notes:text", items = { item("title", "text") } } }) })
+    local form, win = open_form("shape", "Fields")
+    cursor_on(form, win, "title", "Optional")
+    S.press(form, "<Space>")
+    S.wait(function() return last_given().fields ~= nil end)
+    assert.equals("title:text?,name:te,notes:text", last_given().fields)
   end)
 
   it("editing_model_updates_untouched_plural_but_not_an_edited_one", function()
@@ -184,11 +500,9 @@ describe("sorcerer.spellbook_window", function()
     } })
     local form, win = open_form("shape", "Plural")
     local function retype(label, text)
-      vim.api.nvim_set_current_win(win)
-      vim.api.nvim_win_set_cursor(win, { (line_of(form, label)), 0 })
+      cursor_on(form, win, label)
       feed("c" .. text .. "<Esc>")
     end
-    local function last_given() local all = S.logged(log, "spellbook.form"); return all[#all][2] end
     retype("Model", "task")
     S.wait(function() return last_given().model == "task" end)
     assert.is_nil(last_given().plural)
@@ -204,55 +518,6 @@ describe("sorcerer.spellbook_window", function()
     assert.falsy(plural:find("follows", 1, true))
   end)
 
-  it("row_editor_add_remove_toggle_joins_text", function()
-    start({ ["spellbook.form"] = shape_form({ fields = { items = {}, value = "" } }) })
-    local form, win = open_form("shape", "Fields")
-    vim.api.nvim_set_current_win(win)
-    local function cursor_on(text, column_label)
-      local row = line_of(form, text)
-      local col = column_label and (select(2, line_of(form, "Fields")):find(column_label, 1, true) - 1) or 0
-      vim.api.nvim_win_set_cursor(win, { row, col })
-    end
-    local function add(name)
-      cursor_on("Fields")
-      S.pickers({ name, 2 }) -- the name typed, then the kind: text
-      S.press(form, "a")
-      cursor_on(name, "Kind")
-      S.press(form, "i")
-    end
-    add("title")
-    add("notes")
-    S.press(form, "<Space>")
-    add("junk")
-    cursor_on("junk")
-    S.press(form, "dd")
-    assert.is_nil(line_of(form, "junk"))
-    assert.truthy(select(2, line_of(form, "title")):find("[ ]", 1, true))
-    assert.truthy(select(2, line_of(form, "notes")):find("[x]", 1, true))
-    S.wait(function()
-      local all = S.logged(log, "spellbook.form")
-      return all[#all][2].fields == "title:text,notes:text?"
-    end)
-  end)
-
-  it("a row edit keeps the half-typed item and the items after it", function()
-    local problem = "`fields`: `name:te`: `te` is not a kind (one of: int, text)"
-    start({ ["spellbook.form"] = shape_form({ fields = {
-      value = "title:text,name:te,notes:text", problem = problem,
-      items = { { parts = { name = "title", kind = "text", extra = "" }, optional = false } },
-    } }) })
-    local form, win = open_form("shape", "Fields")
-    vim.api.nvim_set_current_win(win)
-    vim.api.nvim_win_set_cursor(win, { (line_of(form, "title")), 0 })
-    S.press(form, "<Space>")
-    S.wait(function()
-      local all = S.logged(log, "spellbook.form")
-      return all[#all][2].fields ~= nil
-    end)
-    local all = S.logged(log, "spellbook.form")
-    assert.equals("title:text?,name:te,notes:text", all[#all][2].fields)
-  end)
-
   it("(none) on an optional input is sent as empty, so its default does not come back", function()
     local optional = { feature = { optional = true } }
     start({ ["spellbook.form"] = shape_form(optional) }, { ["spellbook_form_by_given.json"] = {
@@ -260,13 +525,11 @@ describe("sorcerer.spellbook_window", function()
     } })
     local form, win = open_form("shape", "Feature")
     S.wait(function() return #S.logged(log, "spellbook.plan") == 1 end)
-    vim.api.nvim_set_current_win(win)
-    vim.api.nvim_win_set_cursor(win, { (line_of(form, "Feature")), 0 })
+    cursor_on(form, win, "Feature")
     S.pickers({ 1 }) -- (none)
-    S.press(form, "i")
+    S.press(form, "<CR>")
     S.wait(function() return #S.logged(log, "spellbook.plan") == 2 end)
-    local forms = S.logged(log, "spellbook.form")
-    assert.same({ feature = "" }, forms[#forms][2])
+    assert.same({ feature = "" }, last_given())
     assert.equals("", S.logged(log, "spellbook.plan")[2][2].feature)
   end)
 
@@ -284,21 +547,21 @@ describe("sorcerer.spellbook_window", function()
       { given = { feature = "projects" }, reply = shape_form({ feature = { value = "projects", new = true } }) },
     } })
     local form, win = open_form("shape", "Feature")
-    vim.api.nvim_set_current_win(win)
-    vim.api.nvim_win_set_cursor(win, { (line_of(form, "Feature")), 0 })
+    cursor_on(form, win, "Feature")
     local asked = S.pickers({ 3, "projects" }) -- accounts, billing, new…
-    S.press(form, "i")
-    assert.same({ "accounts", "billing", "new…" }, asked.select[1].items)
+    S.press(form, "<Space>")
+    assert.same({ "accounts", "billing", "new…" }, asked.select[1].shown)
     S.wait(function() return line_of(form, "new · will be created") ~= nil end)
     assert.truthy(select(2, line_of(form, "Feature")):find("projects", 1, true))
   end)
 
   it("enter_with_a_problem_does_not_apply", function()
-    local problem = "`fields`: `name:te`: `te` is not a kind (one of: int, text)"
-    start({ ["spellbook.form"] = shape_form({ fields = { value = "name:te", items = {}, problem = problem } }) })
+    local problem = '"te" is not a kind: choose bool, int, reference or text.'
+    start({ ["spellbook.form"] = shape_form({ fields = { value = "name:te", items = { item("name", "te", "", {}, problem) },
+      problem = problem } }) })
     local form = open_form("shape", "Fields")
     S.wait(function() return line_of((pane("preview")), problem) ~= nil end)
-    S.press(form, "<CR>")
+    S.press(form, "<C-s>")
     S.wait(function() return #messages > 0 end)
     assert.same({ problem }, messages)
     vim.wait(100)
@@ -307,16 +570,15 @@ describe("sorcerer.spellbook_window", function()
     assert.truthy(pane("form"))
   end)
 
-  it("an edit after an Enter that waits for the preview disarms that Enter", function()
+  it("an edit after an apply that waits for the preview disarms that apply", function()
     start({ ["spellbook.form"] = shape_form(), ["spellbook.apply"] = {
       written = { "src/billing/tasks.py" }, skipped = {}, holes = {}, first = vim.NIL, stops = {} } })
     local form, win = open_form("shape", "Fields")
     S.wait(function() return #S.logged(log, "spellbook.plan") == 1 end)
-    vim.api.nvim_set_current_win(win)
-    vim.api.nvim_win_set_cursor(win, { (line_of(form, "title")), 0 })
-    -- an edit, Enter before its preview comes, then another edit before that reply
+    cursor_on(form, win, "title", "Optional")
+    -- an edit, apply before its preview comes, then another edit before that reply
     S.press(form, "<Space>")
-    S.press(form, "<CR>")
+    S.press(form, "<C-s>")
     S.press(form, "<Space>")
     S.wait(function() return #S.logged(log, "spellbook.plan") >= 2 end)
     vim.wait(200)
@@ -324,12 +586,12 @@ describe("sorcerer.spellbook_window", function()
     assert.truthy(pane("form"))
   end)
 
-  it("enter applies the plan, closes the window and remembers the generator", function()
+  it("C-s applies the plan, closes the window and remembers the generator", function()
     start({ ["spellbook.form"] = shape_form(), ["spellbook.apply"] = {
       written = { "src/billing/tasks.py" }, skipped = {}, holes = {}, first = vim.NIL, stops = {} } })
     local form = open_form("shape", "Fields")
     S.wait(function() return line_of((pane("preview")), "src/billing/tasks.py") ~= nil end)
-    S.press(form, "<CR>")
+    S.press(form, "<C-s>")
     S.wait(function() return #S.logged(log, "spellbook.apply") == 1 end)
     assert.same({ "pl42" }, S.logged(log, "spellbook.apply")[1])
     S.wait(function() return #messages > 0 end)
@@ -342,10 +604,31 @@ describe("sorcerer.spellbook_window", function()
     start({ ["spellbook.form"] = shape_form(), ["spellbook.apply"] = { stop = "app.py changed since the plan" } })
     local form = open_form("shape", "Fields")
     S.wait(function() return line_of((pane("preview")), "src/billing/tasks.py") ~= nil end)
-    S.press(form, "<CR>")
+    S.press(form, "<C-s>")
     S.wait(function() return #messages > 0 end)
     assert.equals("app.py changed since the plan", messages[#messages])
     assert.equals(0, vim.fn.filereadable(recent))
+  end)
+
+  it("the key line lists the keys of the focused thing", function()
+    start({ ["spellbook.form"] = shape_form({ fields = three_rows() }) })
+    local form, win = open_form("shape", "Fields")
+    local keys = function()
+      for _, w in ipairs(S.floats()) do
+        local buf = vim.api.nvim_win_get_buf(w)
+        if not vim.b[buf].spellbook_pane or vim.b[buf].spellbook_pane == "keys" then
+          return vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]
+        end
+      end
+    end
+    cursor_on(form, win, "title", "Unique")
+    vim.api.nvim_exec_autocmds("CursorMoved", { buffer = form })
+    assert.truthy(keys():find("Space toggle", 1, true))
+    assert.falsy(keys():find("i/Enter edit", 1, true))
+    cursor_on(form, win, "Model")
+    vim.api.nvim_exec_autocmds("CursorMoved", { buffer = form })
+    assert.truthy(keys():find("i/Enter edit", 1, true))
+    assert.falsy(keys():find("Space toggle", 1, true))
   end)
 
   it("narrow_screen_falls_back_to_prompts", function()

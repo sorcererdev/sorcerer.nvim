@@ -1,19 +1,38 @@
--- `:Spellbook new` as one window: three plain floats side by side and a key line under them.
+-- `:Spellbook new` as one window: the generators across the top, the form and the preview side
+-- by side under them, and a key line at the bottom.
 --
---   ╭ generators ──────╮╭ CRUD ───────────────────────╮╭ preview ─────────────────────╮
---   │> cr              ││Feature   projects ▾  new …  ││+ src/features/projects/…     │
---   │▸ crud    A table ││Model     project            ││~ src/app.rs (+3 −0)          │
---   │                  ││Fields    Name   Kind   ?    ││1 hole to fill                │
---   ╰──────────────────╯╰─────────────────────────────╯╰──────────────────────────────╯
---    Enter apply · Tab next · S-Tab previous · i edit · … · C-o full review · Esc close
+--   ╭ generators ─────────────────────────────────────────────────────────────────────────────────╮
+--   │> cr                                                                                         │
+--   │▸ crud       A whole resource from its fields: domain type, migration, …                     │
+--   ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+--   ╭ CRUD ──────────────────────────────────────────────────╮╭ preview ───────────────────────────╮
+--   │Feature    projects ▾  new · will be created            ││+ src/features/projects/…          │
+--   │Model      project                                      ││~ src/app.rs (+3 −0)                │
+--   │Fields     Name   Kind       Points to  Unique  Optional││1 hole to fill                      │
+--   │           title  text                  [x]     [ ]     ││                                    │
+--   │           owner  reference                     [ ]     ││                                    │
+--   │           + add a field (a)                            ││                                    │
+--   │                                                        ││                                    │
+--   │Problem: Choose what "owner" points to.                 ││                                    │
+--   ╰────────────────────────────────────────────────────────╯╰────────────────────────────────────╯
+--    i/Enter edit · c clear · Tab/h/l next cell · j/k row · … · C-s apply · Esc close
 --
--- The left pane lists the project's generators, the ones you applied lately first
--- (spellbook_recent.lua), narrowed as you type on its `>` line. The middle one is the form the
+-- The top pane lists the project's generators, the ones you applied lately first
+-- (spellbook_recent.lua), narrowed as you type on its `>` line. The left one below is the form the
 -- server describes for the picked generator (`spellbook.form`, drawn by spellbook_form.lua). The
 -- right one is the plan, made again 250 ms after each change: `spellbook.form` with the inputs
 -- you edited, then `spellbook.plan` with every value of its reply. While an input has a problem
--- or the plan stops, the preview shows that sentence and Enter says it instead of applying.
--- Enter applies through spellbook.lua's apply, which saves what it landed.
+-- or the plan stops, the preview shows that sentence and C-s says it instead of applying.
+-- C-s (or Enter in the preview) applies through spellbook.lua's apply, which saves what it landed.
+--
+-- The form moves field to field, never a character at a time: the cursor sits at the start of a
+-- plain input's value or of a table cell, highlighted (spellbook_form.lua's stops). Tab, j/k and
+-- the arrows move; in a table h/l move cell to cell and skip the cells that do not apply. A text
+-- field is typed in place only on an explicit key, as in a normal buffer: `i` or Enter (the value
+-- kept, the cursor at its end), `A`, or `c`, `cc`, `S` (the value cleared); any other printable
+-- key does nothing. Finishing it with Enter moves on, arriving at a menu opens it, and arriving
+-- at a text cell that wants a value leaves the cursor on it in normal mode. In a table, `a` adds a row and walks it: Name,
+-- Enter opens Kind, a reference opens Points to, then the cursor waits on `+ add a field`.
 local M = {}
 
 local spellbook = require("sorcerer.spellbook")
@@ -30,9 +49,12 @@ local current = nil
 
 local KEYS = {
   generators = " type to search · Enter pick · Tab form · Esc close ",
-  form = " Enter apply · Tab next · S-Tab previous · i edit · a add row · dd remove · Space optional · C-o full review · Esc close ",
-  preview = " Enter apply · Tab generators · C-o full review · Esc close ",
+  preview = " Enter/C-s apply · Tab generators · C-o full review · Esc close ",
+  typing = " Enter done, next · Tab done, next cell · Esc done ",
 }
+
+-- the form's key line for a field, defined with the form's keys below
+local form_keys_text
 
 local function say(text, level)
   vim.notify(text, level or vim.log.levels.INFO)
@@ -55,20 +77,25 @@ local function here_in(root)
   return name:sub(#root + 2)
 end
 
--- Where each pane goes: the three panes side by side, centred, the key line under them.
-local function geometry()
+-- Where each pane goes for COUNT generators: the generators across the top, as tall as the list
+-- up to a third of the space; the form and the preview side by side under them, the form a little
+-- narrower; the key line at the bottom. With 160 columns, 40 lines and 22 generators: the list is
+-- 11 lines (it scrolls), the form 69 columns and the preview 85, both 21 lines.
+local function geometry(count)
   local width = math.min(vim.o.columns - 4, 200)
-  local height = math.max(8, math.min(vim.o.lines - 6, 30))
-  local list_width = 30
-  local form_width = math.max(46, math.floor((width - list_width) * 0.45))
-  local preview_width = math.max(20, width - list_width - form_width - 6)
+  local height = math.max(14, math.min(vim.o.lines - 6, 40))
+  local list_height = math.max(4, math.min(count + 1, math.floor(height / 3)))
+  local below = height - list_height - 2
+  local form_width = math.max(46, math.floor((width - 2) * 0.45))
+  local preview_width = math.max(20, width - form_width - 2)
   local row = math.max(0, math.floor((vim.o.lines - height - 3) / 2))
   local col = math.max(0, math.floor((vim.o.columns - width) / 2))
+  local below_row = row + list_height + 2
   return {
-    generators = { row = row, col = col, width = list_width, height = height },
-    form = { row = row, col = col + list_width + 2, width = form_width, height = height },
-    preview = { row = row, col = col + list_width + form_width + 4, width = preview_width, height = height },
-    keys = { row = row + height + 2, col = col, width = width, height = 1 },
+    generators = { row = row, col = col, width = width, height = list_height },
+    form = { row = below_row, col = col, width = form_width, height = below },
+    preview = { row = below_row, col = col + form_width + 2, width = preview_width, height = below },
+    keys = { row = below_row + below + 2, col = col, width = width, height = 1 },
   }
 end
 
@@ -76,7 +103,7 @@ local TITLES = { generators = " generators ", form = " form ", preview = " previ
 
 -- Open the four floats of STATE: a scratch buffer each, marked with its pane's name.
 local function open_panes(state)
-  for name, place in pairs(geometry()) do
+  for name, place in pairs(geometry(#state.generators)) do
     local buf = vim.api.nvim_create_buf(false, true)
     vim.bo[buf].bufhidden = "wipe"
     vim.b[buf].spellbook_pane = name
@@ -92,6 +119,17 @@ local function open_panes(state)
   end
   vim.api.nvim_buf_set_lines(state.bufs.keys, 0, -1, false, { KEYS.generators })
   vim.wo[state.wins.preview].wrap = true
+end
+
+-- What the form's cursor is on, `{ input, what, item, column }`, or nil (for a spec).
+function M.focused()
+  return current and current.focus
+end
+
+-- The column or input being typed in place, or nil (for a spec).
+function M.editing()
+  local e = current and current.editing
+  return e and (e.at.column or e.input)
 end
 
 -- Close the window, if one is open.
@@ -125,8 +163,13 @@ local function keys_follow_focus(state)
     vim.api.nvim_create_autocmd("BufEnter", {
       group = state.group, buffer = state.bufs[name],
       callback = function()
+        local text = KEYS[name]
+        if name == "form" then
+          local at = state.layout and state.reply and form.stop_of(state.layout, state.focus)
+          text = at and form_keys_text(state, at) or ""
+        end
         if vim.api.nvim_buf_is_valid(state.bufs.keys) then
-          vim.api.nvim_buf_set_lines(state.bufs.keys, 0, -1, false, { KEYS[name] })
+          vim.api.nvim_buf_set_lines(state.bufs.keys, 0, -1, false, { text })
         end
       end,
     })
@@ -187,8 +230,10 @@ end
 -- The list's lines under the search line: one generator each, `▸` on the selected one.
 local function list_lines(state)
   local lines = {}
+  local id_width = 0
+  for _, generator in ipairs(state.matches) do id_width = math.max(id_width, #generator.id) end
   for i, generator in ipairs(state.matches) do
-    local id = generator.id .. string.rep(" ", math.max(1, 10 - #generator.id))
+    local id = generator.id .. string.rep(" ", id_width + 2 - #generator.id)
     table.insert(lines, (i == state.selected and "▸ " or "  ") .. id .. " " .. (generator.summary or ""))
   end
   return lines
@@ -252,7 +297,7 @@ end
 -- ---- the form pane ----
 
 -- defined below
-local draw_form, draw_help, changed
+local draw_form, draw_focus, draw_help, changed, finish_input, finish_cell, typing_keys, show_keys
 
 -- Pick GENERATOR: a fresh form with GIVEN as your inputs, the cursor in it, and the form and the
 -- plan asked at once.
@@ -260,7 +305,7 @@ pick = function(state, generator, given)
   vim.cmd("stopinsert")
   state.generator = generator
   state.form = form.new(given)
-  state.reply, state.plan, state.stop = nil, nil, nil
+  state.reply, state.plan, state.stop, state.focus, state.editing = nil, nil, nil, nil, nil
   for i, g in ipairs(state.matches) do
     if g == generator then state.selected = i end
   end
@@ -273,18 +318,29 @@ pick = function(state, generator, given)
   changed(state, true)
 end
 
--- What the form's cursor is on: the line's place (spellbook_form.layout), its input in the reply,
--- and the row's part under the cursor (nil on the `?` toggle or off the parts).
-local function under_cursor(state)
+-- The stop the form's cursor is on (spellbook_form.layout), or nil before the form came. The
+-- focus names it, unless the cursor was moved since and the move was not yet seen.
+local function current_stop(state)
   if not state.layout or not state.reply then return nil end
+  local at = form.stop_of(state.layout, state.focus)
   local row, col = unpack(vim.api.nvim_win_get_cursor(state.wins.form))
-  local place = state.layout.places[row]
-  if not place then return nil end
-  local part = nil
-  for _, cell in ipairs(place.cells or {}) do
-    if col >= cell.from and col < cell.to then part = cell.part end
-  end
-  return place, form.input(state.reply, place.input), part, row
+  if at and at.row == row and at.from == col then return at end
+  at = form.stop_at(state.layout, row, col)
+  state.focus = form.focus_of(at)
+  return at
+end
+
+-- What the stop AT is, to choose what a key does there: `text`, `menu`, `suggested` (a text cell
+-- with values to pick from, such as Points to), `checkbox`, `add`, with its input and (on a row)
+-- its column.
+local function kind_of(state, at)
+  local input = form.input(state.reply, at.input)
+  if at.what == "add" then return "add", input end
+  if at.what == "input" then return input.control == "menu" and "menu" or "text", input end
+  local column = form.column(input, at.column)
+  if column.kind == "flag" then return "checkbox", input, column end
+  if column.part.control == "menu" then return "menu", input, column end
+  return #form.suggestions(column.part) > 0 and "suggested" or "text", input, column
 end
 
 -- Set BUF's lines from FIRST (0-based) on to LINES, keeping it read-only for you.
@@ -295,8 +351,21 @@ local function put_lines(buf, first, lines)
   vim.bo[buf].modifiable = was
 end
 
--- Draw the form from the latest reply and your edits, then its help lines. While you type a
--- value in place, that line is left as you have it.
+-- Draw the form's marks: the grey text after a line, the problem mark on a row's first cell.
+local function draw_marks(buf, layout, skip_row)
+  for _, mark in ipairs(layout.marks) do
+    if mark.row ~= skip_row then
+      if mark.chunks then
+        vim.api.nvim_buf_set_extmark(buf, ns, mark.row, 0, { virt_text = mark.chunks, virt_text_pos = "eol" })
+      else
+        vim.api.nvim_buf_set_extmark(buf, ns, mark.row, mark.from, { end_col = mark.to, hl_group = mark.group })
+      end
+    end
+  end
+end
+
+-- Draw the form from the latest reply and your edits, the cursor on the field it was on, then
+-- the line under it. While you type in place, that line is left as you have it.
 draw_form = function(state)
   local buf = state.bufs.form
   if not vim.api.nvim_buf_is_valid(buf) then return end
@@ -304,7 +373,7 @@ draw_form = function(state)
   local layout = form.layout(state.form, state.reply)
   local editing = state.editing
   if editing then
-    if #layout.lines ~= #state.layout.lines then return end -- drawn when you leave insert mode
+    if #layout.lines ~= #state.layout.lines then return end -- drawn when you finish typing
     layout.lines[editing.row] = vim.api.nvim_buf_get_lines(buf, editing.row - 1, editing.row, false)[1]
   end
   state.layout = layout
@@ -312,27 +381,50 @@ draw_form = function(state)
   if editing then
     vim.api.nvim_buf_set_lines(buf, 0, editing.row - 1, false, vim.list_slice(layout.lines, 1, editing.row - 1))
     vim.api.nvim_buf_set_lines(buf, editing.row, #layout.lines, false, vim.list_slice(layout.lines, editing.row + 1))
-  else
-    put_lines(buf, 0, layout.lines)
+    return draw_marks(buf, layout, editing.row - 1)
   end
-  for _, mark in ipairs(layout.marks) do
-    if not editing or mark.row ~= editing.row - 1 then
-      vim.api.nvim_buf_set_extmark(buf, ns, mark.row, 0, { virt_text = mark.chunks, virt_text_pos = "eol" })
-    end
-  end
-  draw_help(state)
+  put_lines(buf, 0, layout.lines)
+  draw_marks(buf, layout)
+  draw_focus(state, form.stop_of(layout, state.focus))
 end
 
--- The help of what the cursor is on, under the form after an empty line.
-draw_help = function(state)
-  if not state.layout or state.editing then return end
-  local place, _, part = under_cursor(state)
+-- the highlights of the focused field, apart from the form's own marks
+local focus_ns = vim.api.nvim_create_namespace("sorcerer_spellbook_window_focus")
+vim.api.nvim_set_hl(0, "SorcererFormFocus", { link = "Visual", default = true })
+vim.api.nvim_set_hl(0, "SorcererFormFocusLine", { link = "CursorLine", default = true })
+
+-- Put the form's cursor on the stop AT (the start of its value or cell) and mark it, then show
+-- its help or problem under the form and its keys on the key line.
+draw_focus = function(state, at)
+  local buf, win = state.bufs.form, state.wins.form
+  if not at or not vim.api.nvim_win_is_valid(win) then return end
+  state.focus = form.focus_of(at)
+  local cursor = vim.api.nvim_win_get_cursor(win)
+  if cursor[1] ~= at.row or cursor[2] ~= at.from then vim.api.nvim_win_set_cursor(win, { at.row, at.from }) end
+  vim.api.nvim_buf_clear_namespace(buf, focus_ns, 0, -1)
+  if at.what == "input" then
+    vim.api.nvim_buf_set_extmark(buf, focus_ns, at.row - 1, 0, { line_hl_group = "SorcererFormFocusLine" })
+  else
+    vim.api.nvim_buf_set_extmark(buf, focus_ns, at.row - 1, at.from, { end_col = at.to, hl_group = "SorcererFormFocus", priority = 200 })
+  end
+  draw_help(state, at)
+  if vim.api.nvim_get_current_win() == win then show_keys(state, form_keys_text(state, at)) end
+end
+
+-- The help of the stop AT under the form after an empty line, or `Problem: <sentence>`.
+draw_help = function(state, at)
   local width = vim.api.nvim_win_get_width(state.wins.form) - 1
-  local help = form.help_lines(state.reply, place, part, width)
+  local help, is_problem = form.help_lines(state.form, state.reply, at, width)
   put_lines(state.bufs.form, #state.layout.lines, vim.list_extend({ "" }, help))
   for i = 1, #help do
-    vim.api.nvim_buf_set_extmark(state.bufs.form, ns, #state.layout.lines + i, 0, { line_hl_group = "Comment" })
+    vim.api.nvim_buf_set_extmark(state.bufs.form, ns, #state.layout.lines + i, 0,
+      { line_hl_group = is_problem and "DiagnosticWarn" or "Comment" })
   end
+end
+
+-- Move the form's cursor to the stop AT; nothing when there is none.
+local function move_to(state, at)
+  if at then draw_focus(state, at) end
 end
 
 -- After an edit of yours: the form drawn at once, the form and plan asked again.
@@ -341,159 +433,378 @@ local function edited(state)
   changed(state)
 end
 
--- ---- typing a text value in place ----
+-- ---- typing a value in place ----
+--
+-- A plain input's value is typed after its label; a row's text cell is typed in its column, the
+-- cells after it on that row moving right as it grows and the other rows holding still. While
+-- you type, the line is `prefix .. text (padded to the column) .. rest`.
 
--- The value typed on the line being edited, after its label.
+-- The text typed on the line being edited, or nil when the line lost its prefix or rest (a
+-- `<C-u>` past the start of the value).
 local function typed(state)
-  local editing = state.editing
-  local line = vim.api.nvim_buf_get_lines(state.bufs.form, editing.row - 1, editing.row, false)[1] or ""
-  return vim.trim(line:sub(editing.value_col + 1))
+  local e = state.editing
+  local line = vim.api.nvim_buf_get_lines(state.bufs.form, e.row - 1, e.row, false)[1] or ""
+  if line:sub(1, #e.prefix) ~= e.prefix or line:sub(#line - #e.rest + 1) ~= e.rest or #line < #e.prefix + #e.rest then
+    return nil
+  end
+  return vim.trim(line:sub(#e.prefix + 1, #line - #e.rest))
 end
 
--- Keep what is typed as the input's value. Typing back the text it had before you started is
--- no edit, so an input that was following its default keeps following it.
-local function keep_typed(state)
-  local editing = state.editing
-  local text = typed(state)
-  if text == editing.before and not editing.was_given then
-    state.form.given[editing.input] = nil
+-- Draw the line being edited again: the text padded to its column, the cursor kept on the text.
+local function redraw_typed_line(state, text)
+  local e = state.editing
+  local buf, win = state.bufs.form, state.wins.form
+  local line = e.prefix .. form.pad(text, e.width) .. e.rest
+  if vim.api.nvim_buf_get_lines(buf, e.row - 1, e.row, false)[1] ~= line then
+    local col = vim.api.nvim_win_get_cursor(win)[2]
+    vim.api.nvim_buf_set_lines(buf, e.row - 1, e.row, false, { line })
+    vim.api.nvim_win_set_cursor(win, { e.row, math.min(math.max(col, #e.prefix), #e.prefix + #text) })
+  end
+end
+
+-- Keep a plain input's typed value as you type it, so a default that reads it follows at once.
+-- Typing back the text it had before you started is no edit: an input that was following its
+-- default keeps following it.
+local function keep_typed(state, e, text)
+  if e.what ~= "input" then return end
+  if text == e.before and not e.was_given then
+    state.form.given[e.input] = nil
   else
-    form.set(state.form, editing.input, text)
+    form.set(state.form, e.input, text)
   end
   changed(state)
 end
 
--- Start typing INPUT's value on line ROW in place: `i` after the value, `c` over it (HOW).
-local function type_in_place(state, row, place, input, how)
-  local buf = state.bufs.form
-  local before = state.form.given[input.name] or input.value or ""
-  local label = vim.api.nvim_buf_get_lines(buf, row - 1, row, false)[1]:sub(1, place.value_col)
-  local line = label .. (how == "c" and "" or before)
-  state.editing = { row = row, input = input.name, value_col = place.value_col, before = before,
-    was_given = state.form.given[input.name] ~= nil }
-  vim.bo[buf].modifiable = true
-  vim.api.nvim_buf_clear_namespace(buf, ns, row - 1, row)
-  vim.api.nvim_buf_set_lines(buf, row - 1, row, false, { line })
-  vim.api.nvim_win_set_cursor(state.wins.form, { row, #line })
-  if how == "c" then keep_typed(state) end
-  vim.cmd("startinsert!")
+-- After each key you type: the line tidied (its column padding, a lost prefix put back) and a
+-- plain input's value kept.
+local function on_typed(state)
+  if not state.editing then return end
+  local text = typed(state) or state.editing.last
+  state.editing.last = text
+  redraw_typed_line(state, text)
+  keep_typed(state, state.editing, text)
 end
 
--- Leave the value being typed: keep it and draw the form again.
+-- Start typing at the stop AT: after its value (HOW `i`), over it (`c`), or over it with FIRST,
+-- FIRST as its first character (unused by the keys now). FRESH marks the Name of a row just added.
+local function start_typing(state, at, how, first, fresh)
+  local buf, win = state.bufs.form, state.wins.form
+  -- a picker that answers late may have left another window current
+  focus(state, "form")
+  local line = vim.api.nvim_buf_get_lines(buf, at.row - 1, at.row, false)[1]
+  local input = form.input(state.reply, at.input)
+  local e = { row = at.row, at = form.focus_of(at), what = at.what, input = input.name, fresh = fresh }
+  if at.what == "input" then
+    e.prefix, e.rest, e.width = line:sub(1, at.value_col), "", 0
+    e.before, e.was_given = state.form.given[input.name] or input.value or "", state.form.given[input.name] ~= nil
+  else
+    e.prefix, e.rest, e.width = line:sub(1, at.from), line:sub(at.to + 1), at.to - at.from
+    e.before = form.items(state.form, input)[at.item].parts[at.column] or ""
+  end
+  local text = first or (how == "c" and "" or e.before)
+  e.last = text
+  state.editing = e
+  vim.bo[buf].modifiable = true
+  vim.api.nvim_buf_clear_namespace(buf, ns, at.row - 1, at.row)
+  vim.api.nvim_buf_clear_namespace(buf, focus_ns, 0, -1)
+  local typed_line = e.prefix .. form.pad(text, e.width) .. e.rest
+  vim.api.nvim_buf_set_lines(buf, at.row - 1, at.row, false, { typed_line })
+  vim.api.nvim_win_set_cursor(win, { at.row, #e.prefix + #text })
+  show_keys(state, KEYS.typing)
+  if text ~= e.before then keep_typed(state, state.editing, text) end
+  if #e.prefix + #text >= #typed_line then vim.cmd("startinsert!") else vim.cmd("startinsert") end
+end
+
+-- defined below
+local open_at, arrive, leave_table
+
+-- You left insert mode: keep what was typed, draw the form again, and go where the key that
+-- ended it says (`next` for Enter, `tab` for Tab, nil for Esc: stay). The move waits for Neovim
+-- to finish leaving insert mode, which moves the cursor itself.
 local function done_typing(state)
-  if not state.editing then return end
-  keep_typed(state)
+  local e = state.editing
+  if not e then return end
+  local text = typed(state) or e.last
+  local how = e.then_go
   state.editing = nil
   vim.bo[state.bufs.form].modifiable = false
+  vim.schedule(function()
+    if state.closed then return end
+    if e.what == "input" then return finish_input(state, e, text, how) end
+    finish_cell(state, e, text, how)
+  end)
+end
+
+-- Keep TEXT as the plain input E was typing, then move on (HOW `next` or `tab`) or stay.
+finish_input = function(state, e, text, how)
+  keep_typed(state, e, text)
   draw_form(state)
+  local at = form.stop_of(state.layout, e.at)
+  if how then arrive(state, form.step(state.layout, at, 1)) end
 end
 
--- While typing, the cursor stays on the value: off its line ends the edit, into the label is
--- put back after it.
-local function keep_cursor_on_value(state)
-  local editing = state.editing
-  if not editing then return end
+-- Keep TEXT as the cell E was typing. An empty Name on a row just added removes the row and
+-- leaves the table (Esc: goes to its add line). Then Enter goes to the next cell of the row that
+-- still wants a value (else the add line), Tab to the next cell, Esc stays.
+finish_cell = function(state, e, text, how)
+  local input = form.input(state.reply, e.input)
+  if e.fresh and text == "" then
+    form.remove_row(state.form, input, e.at.item)
+    edited(state)
+    if how then return leave_table(state, input.name) end
+    return move_to(state, form.stop_of(state.layout, { input = input.name, what = "add" }))
+  end
+  if text ~= e.before then form.set_part(state.form, input, e.at.item, e.at.column, text) end
+  edited(state)
+  local at = form.stop_of(state.layout, e.at)
+  if how == "next" then return arrive(state, form.next_needed(state.layout, state.form, input, at)) end
+  if how == "tab" then return arrive(state, form.step(state.layout, at, 1)) end
+  move_to(state, at)
+end
+
+-- Go to the first stop after the table of the input NAME (the first stop when it is the last).
+leave_table = function(state, name)
+  local past = false
+  for _, s in ipairs(state.layout.stops) do
+    if s.input == name then past = true elseif past then return move_to(state, s) end
+  end
+  move_to(state, state.layout.stops[1])
+end
+
+-- Arrive at the stop AT by finishing the field before it: a menu opens; a cell that still wants
+-- a value opens its suggestions (Points to after picking `reference`); anything else, a text
+-- cell included, just has the cursor in normal mode.
+arrive = function(state, at)
+  if not at then return end
+  move_to(state, at)
+  local kind, input, column = kind_of(state, at)
+  if kind == "menu" then return open_at(state, at) end
+  if not (column and form.needs_value(column, form.items(state.form, input)[at.item])) then return end
+  if kind == "suggested" then return open_at(state, at) end
+end
+
+-- While typing, the cursor stays on the text: off its line ends the typing, into the prefix or
+-- the padding is put back on the text.
+local function keep_cursor_on_text(state)
+  local e = state.editing
+  if not e then return end
   local row, col = unpack(vim.api.nvim_win_get_cursor(state.wins.form))
-  if row ~= editing.row then return vim.cmd("stopinsert") end
-  if col < editing.value_col then vim.api.nvim_win_set_cursor(state.wins.form, { row, editing.value_col }) end
+  if row ~= e.row then return vim.cmd("stopinsert") end
+  local last = #e.prefix + #(e.last or "")
+  if col < #e.prefix or col > last then
+    vim.api.nvim_win_set_cursor(state.wins.form, { row, math.min(math.max(col, #e.prefix), last) })
+  end
 end
 
--- ---- the form's keys ----
+-- ---- what a key does on the focused field ----
 
--- `i` or `c` (HOW) on what the cursor is on: a text value typed in place, a menu picked, a row's
--- part edited (its `?` toggled), a list's header or add line adds a row.
-local function edit(state, how)
-  local place, input, part, row = under_cursor(state)
-  if not input then return end
-  local function after() edited(state) end
-  if input.control == "rows" then
-    if place.what ~= "item" then return M.add_row(state, input) end
-    if not part then
-      form.toggle_optional(state.form, input, place.item)
-      return after()
+-- Open the picker at the stop AT (`vim.ui.select`, the choices' labels shown): a menu's choices,
+-- or a suggested cell's values and `other…`. After a choice, move on: from a plain input to the
+-- next field, from a row's cell to the next cell that still wants a value, else the add line. A
+-- cancel stays; an answer after the window closed is dropped.
+open_at = function(state, at)
+  local kind, input, column = kind_of(state, at)
+  if kind ~= "menu" and kind ~= "suggested" then return end
+  local function chosen(next_stop)
+    return function()
+      if state.closed then return end
+      edited(state)
+      arrive(state, next_stop(form.stop_of(state.layout, at)))
     end
-    return form.edit_part(state.form, input, place.item, part, after)
   end
-  if input.control == "menu" then return form.choose(state.form, input, after) end
-  type_in_place(state, row, place, input, how)
+  if at.what == "input" then
+    return form.choose(state.form, input, chosen(function(s) return form.step(state.layout, s, 1) end))
+  end
+  local choose = kind == "menu" and form.choose_part or form.choose_suggested
+  choose(state.form, input, at.item, column.part, chosen(function(s)
+    return form.next_needed(state.layout, state.form, input, s)
+  end))
 end
 
--- The line of row INDEX of the list input NAME in the form as drawn.
-local function row_of_item(state, name, index)
-  for row, place in pairs(state.layout.places) do
-    if place.input == name and place.what == "item" and place.item == index then return row end
-  end
+-- Add a row to the list INPUT and start typing its Name.
+local function add_row(state, input)
+  local index = form.add_row(state.form, input)
+  state.focus = { input = input.name, what = "item", item = index, column = (form.columns(input)[1] or {}).name }
+  draw_form(state)
+  start_typing(state, current_stop(state), "c", nil, true)
 end
 
--- Add a row to the list INPUT, the cursor on it, and ask its first part.
-function M.add_row(state, input)
-  local index = form.add_row(state.form, input, function() edited(state) end)
+-- Enter, Space or `i` on the focused field (KEY says which): type a text value or cell, open a
+-- menu, toggle a checkbox (Space, Enter), add a row on the add line.
+local function act(state, key)
+  local at = current_stop(state)
+  if not at then return end
+  local kind, input, column = kind_of(state, at)
+  if kind == "add" then return add_row(state, input) end
+  if kind == "menu" or kind == "suggested" then return open_at(state, at) end
+  if kind == "checkbox" then
+    if key == "i" then return end
+    form.toggle_flag(state.form, input, at.item, column.name)
+    return edited(state)
+  end
+  if key ~= "<Space>" then start_typing(state, at, "i") end
+end
+
+-- `c`, `cc` or `S`: clear a text field or cell and start typing; on a menu or suggested cell, open it.
+local function clear_key(state)
+  local at = current_stop(state)
+  if not at then return end
+  local kind = kind_of(state, at)
+  if kind == "text" then return start_typing(state, at, "c") end
+  if kind == "menu" or kind == "suggested" then open_at(state, at) end
+end
+
+-- `a`: in a table, add a row; on a plain text input, type after its value. `A`: type after the
+-- value of a text field or cell.
+local function a_key(state)
+  local at = current_stop(state)
+  if not at then return end
+  local kind, input = kind_of(state, at)
+  if at.what ~= "input" then return add_row(state, input) end
+  if kind == "text" then start_typing(state, at, "i") end
+end
+
+local function append_key(state)
+  local at = current_stop(state)
+  if at and kind_of(state, at) == "text" then start_typing(state, at, "i") end
+end
+
+-- `dd`: remove the row under the cursor, the cursor staying on that line's place: the row that
+-- moved up into it, else (the last row gone) the add line.
+local function remove_row(state)
+  local at = current_stop(state)
+  if not at or at.what ~= "item" then return end
+  local input = form.input(state.reply, at.input)
+  form.remove_row(state.form, input, at.item)
+  if at.item > #form.items(state.form, input) then state.focus = { input = at.input, what = "add" } end
   edited(state)
-  local row = row_of_item(state, input.name, index)
-  if row then vim.api.nvim_win_set_cursor(state.wins.form, { row, 0 }) end
 end
 
--- `dd` and `Space` on a row: remove it, or toggle its `?`.
-local function on_row(state, change)
-  local place, input = under_cursor(state)
-  if not input or not place or place.what ~= "item" then return end
-  change(state.form, input, place.item)
-  edited(state)
+-- Tab and S-Tab (BY 1, -1): the next field or cell; past the last, the first; before the first,
+-- the generators pane.
+local function tab(state, by)
+  local at = current_stop(state)
+  if not at then return end
+  local target = form.step(state.layout, at, by)
+  if target then return move_to(state, target) end
+  if by < 0 then return focus(state, "generators") end
+  move_to(state, state.layout.stops[1])
 end
 
--- Move the cursor to the next line of the form that holds something (BY = 1) or the previous
--- (BY = -1); before the first is the generators pane, after the last is the first again.
-local function step(state, by)
-  local rows = vim.tbl_keys(state.layout and state.layout.places or {})
-  table.sort(rows)
-  if #rows == 0 then return end
-  local at = vim.api.nvim_win_get_cursor(state.wins.form)[1]
-  local target = nil
-  for i = (by > 0 and 1 or #rows), (by > 0 and #rows or 1), by do
-    if (by > 0 and rows[i] > at) or (by < 0 and rows[i] < at) then target = rows[i]; break end
-  end
-  if not target and by < 0 then return focus(state, "generators") end
-  vim.api.nvim_win_set_cursor(state.wins.form, { target or rows[1], 0 })
-end
+-- the printable keys that keep their meaning; every other printable key does nothing
+local KEPT = { h = true, j = true, k = true, l = true, i = true, c = true, a = true, A = true, S = true, d = true, q = true, [":"] = true }
 
 -- defined below
 local when_shown, apply, full_review
 
 form_keys = function(state)
   local buf = state.bufs.form
-  local function map(modes, lhs, fn) vim.keymap.set(modes, lhs, fn, { buffer = buf, nowait = true }) end
+  local function map(modes, lhs, fn, o) vim.keymap.set(modes, lhs, fn, vim.tbl_extend("force", { buffer = buf, nowait = true }, o or {})) end
+  local function on_stop(fn) return function() local at = current_stop(state); if at then move_to(state, fn(state.layout, at)) end end end
   vim.bo[buf].modifiable = false
-  map("n", "i", function() edit(state, "i") end)
-  map("n", "c", function() edit(state, "c") end)
-  map("n", "a", function()
-    local _, input = under_cursor(state)
-    if input and input.control == "rows" then M.add_row(state, input) end
-  end)
-  map("n", "dd", function() on_row(state, form.remove_row) end)
-  map("n", "<Space>", function() on_row(state, form.toggle_optional) end)
-  map("n", "<Tab>", function() step(state, 1) end)
-  map("n", "<S-Tab>", function() step(state, -1) end)
-  map("n", "<CR>", function() when_shown(state, apply) end)
+  for byte = 33, 126 do
+    local key = string.char(byte)
+    if not KEPT[key] then map("n", key, "<Nop>") end
+  end
+  -- not nowait, so `cc` can follow `c`
+  map("n", "c", function() clear_key(state) end, { nowait = false })
+  map("n", "cc", function() clear_key(state) end, { nowait = false })
+  map("n", "S", function() clear_key(state) end)
+  map("n", "A", function() append_key(state) end)
+  map("n", "i", function() act(state, "i") end)
+  map("n", "<CR>", function() act(state, "<CR>") end)
+  map("n", "<Space>", function() act(state, "<Space>") end)
+  map("n", "a", function() a_key(state) end)
+  map("n", "dd", function() remove_row(state) end)
+  map("n", "<Tab>", function() tab(state, 1) end)
+  map("n", "<S-Tab>", function() tab(state, -1) end)
+  for _, lhs in ipairs({ "j", "<Down>" }) do map("n", lhs, on_stop(function(l, at) return form.step_line(l, at, 1) end)) end
+  for _, lhs in ipairs({ "k", "<Up>" }) do map("n", lhs, on_stop(function(l, at) return form.step_line(l, at, -1) end)) end
+  for _, lhs in ipairs({ "l", "<Right>" }) do map("n", lhs, on_stop(function(l, at) return form.step_cell(l, at, 1) end)) end
+  for _, lhs in ipairs({ "h", "<Left>" }) do map("n", lhs, on_stop(function(l, at) return form.step_cell(l, at, -1) end)) end
+  map("n", "<C-s>", function() when_shown(state, apply) end)
   map("n", "<C-o>", function() when_shown(state, full_review) end)
   map("n", "<Esc>", M.close)
   map("n", "q", M.close)
-  map("i", "<CR>", function() vim.cmd("stopinsert") end)
-  map("i", "<Tab>", function()
-    vim.cmd("stopinsert")
-    vim.schedule(function() step(state, 1) end)
-  end)
+  typing_keys(state, map)
   vim.api.nvim_create_autocmd("TextChangedI", {
-    group = state.group, buffer = buf, callback = function() if state.editing then keep_typed(state) end end,
+    group = state.group, buffer = buf, callback = function() on_typed(state) end,
   })
   vim.api.nvim_create_autocmd("InsertLeave", {
     group = state.group, buffer = buf, callback = function() done_typing(state) end,
   })
+  -- A mouse click into another pane keeps Insert mode, so no InsertLeave comes: leaving the form
+  -- ends the typing too, keeping the text.
+  vim.api.nvim_create_autocmd("BufLeave", {
+    group = state.group, buffer = buf, callback = function() done_typing(state) end,
+  })
   vim.api.nvim_create_autocmd("CursorMovedI", {
-    group = state.group, buffer = buf, callback = function() keep_cursor_on_value(state) end,
+    group = state.group, buffer = buf, callback = function() keep_cursor_on_text(state) end,
   })
   vim.api.nvim_create_autocmd("CursorMoved", {
-    group = state.group, buffer = buf, callback = function() draw_help(state) end,
+    group = state.group, buffer = buf,
+    callback = function()
+      if state.editing or not state.layout or not state.reply then return end
+      local row, col = unpack(vim.api.nvim_win_get_cursor(state.wins.form))
+      draw_focus(state, form.stop_at(state.layout, row, col))
+    end,
   })
+end
+
+-- The insert-mode keys while typing a value: Enter and Tab finish and move on, Backspace and
+-- Delete stay inside the value.
+typing_keys = function(state, map)
+  local function finish(how)
+    return function()
+      if state.editing then state.editing.then_go = how end
+      vim.cmd("stopinsert")
+    end
+  end
+  map("i", "<CR>", finish("next"))
+  map("i", "<Tab>", finish("tab"))
+  local function inside(lhs, allowed)
+    map("i", lhs, function()
+      local e = state.editing
+      if not e then return lhs end
+      local col = vim.api.nvim_win_get_cursor(state.wins.form)[2]
+      return allowed(col, e) and lhs or ""
+    end, { expr = true, replace_keycodes = true })
+  end
+  inside("<BS>", function(col, e) return col > #e.prefix end)
+  inside("<C-w>", function(col, e) return col > #e.prefix end)
+  inside("<C-u>", function(col, e) return col > #e.prefix end)
+  inside("<Del>", function(col, e) return col < #e.prefix + #(typed(state) or e.last) end)
+  -- a cell's text goes between `:` and `,` in the comma text, and `?` ends an item there
+  for _, key in ipairs({ ",", ":", "?" }) do inside(key, function(_, e) return e.what == "input" end) end
+end
+
+-- ---- the key line ----
+
+-- the keys the window lists, by what has the cursor; the form's are put together per field
+local MOVE_IN_TABLE = "Tab/h/l next cell · j/k row · a add a field · dd remove"
+local FORM_KEYS = {
+  text = "i/Enter edit · c clear · Tab/j/k move",
+  menu = "Enter/Space choose · Tab/j/k move",
+  text_cell = "i/Enter edit · c clear · " .. MOVE_IN_TABLE,
+  menu_cell = "Enter/Space choose · " .. MOVE_IN_TABLE,
+  suggested_cell = "Enter/Space/i pick · " .. MOVE_IN_TABLE,
+  checkbox = "Space toggle · " .. MOVE_IN_TABLE,
+  add = "Enter/a add a field · Tab/j/k move",
+}
+local FORM_TAIL = " · C-s apply · C-o full review · Esc close "
+
+-- The key line for the stop AT: only the keys that work there.
+form_keys_text = function(state, at)
+  local kind = kind_of(state, at)
+  local name = (at.what == "item" and kind ~= "checkbox") and (kind .. "_cell") or kind
+  return " " .. FORM_KEYS[name] .. FORM_TAIL
+end
+
+-- Put TEXT on the key line.
+show_keys = function(state, text)
+  if vim.api.nvim_buf_is_valid(state.bufs.keys) then
+    vim.api.nvim_buf_set_lines(state.bufs.keys, 0, -1, false, { text })
+  end
 end
 
 -- ---- the preview pane: the plan, made again after each change ----
@@ -506,6 +817,7 @@ local refresh
 -- waiting for a preview is dropped: it was pressed for a form you have since changed, and the
 -- plan of the new one is yours to see first.
 changed = function(state, now)
+  if state.closed then return end
   state.changes = state.changes + 1
   state.waiting = nil
   state.timer:stop()
@@ -587,6 +899,7 @@ preview_keys = function(state)
   local buf = state.bufs.preview
   local function map(lhs, fn) vim.keymap.set("n", lhs, fn, { buffer = buf, nowait = true }) end
   map("<CR>", function() when_shown(state, apply) end)
+  map("<C-s>", function() when_shown(state, apply) end)
   map("<C-o>", function() when_shown(state, full_review) end)
   map("<Tab>", function() focus(state, "generators") end)
   map("<Esc>", M.close)
