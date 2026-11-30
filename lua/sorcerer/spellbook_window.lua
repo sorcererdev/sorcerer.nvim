@@ -33,6 +33,12 @@
 -- key does nothing. Finishing it with Enter moves on, arriving at a menu opens it, and arriving
 -- at a text cell that wants a value leaves the cursor on it in normal mode. In a table, `a` adds a row and walks it: Name,
 -- Enter opens Kind, a reference opens Points to, then the cursor waits on `+ add a field`.
+--
+-- A tables input (persistence) is drawn by spellbook_form.lua as the tables the generator will
+-- write. Its stops are each table's name, each column's name and each judgement. `i`, Enter or `c`
+-- on a name types a new one (no `,` or `=`), `u` puts a renamed one back, Enter on a judgement
+-- opens its choices. Each change is a pair `address=value` added to the input's text, which the
+-- server answers with the tables again.
 local M = {}
 
 local spellbook = require("sorcerer.spellbook")
@@ -297,7 +303,7 @@ end
 -- ---- the form pane ----
 
 -- defined below
-local draw_form, draw_focus, draw_help, changed, finish_input, finish_cell, typing_keys, show_keys
+local draw_form, draw_focus, draw_help, changed, finish_input, finish_cell, finish_name, typing_keys, show_keys
 
 -- Pick GENERATOR: a fresh form with GIVEN as your inputs, the cursor in it, and the form and the
 -- plan asked at once.
@@ -331,11 +337,15 @@ local function current_stop(state)
 end
 
 -- What the stop AT is, to choose what a key does there: `text`, `menu`, `suggested` (a text cell
--- with values to pick from, such as Points to), `checkbox`, `add`, with its input and (on a row)
--- its column.
+-- with values to pick from, such as Points to), `checkbox`, `add`, `name` (a table's or a column's
+-- name in a tables input), `judgement`, `none` (a tables input that stopped), with its input and
+-- (on a row) its column.
 local function kind_of(state, at)
   local input = form.input(state.reply, at.input)
   if at.what == "add" then return "add", input end
+  if at.what == "table" or at.what == "column" then return "name", input end
+  if at.what == "judgement" then return "judgement", input end
+  if at.what == "input" and input.control == "tables" then return "none", input end
   if at.what == "input" then return input.control == "menu" and "menu" or "text", input end
   local column = form.column(input, at.column)
   if column.kind == "flag" then return "checkbox", input, column end
@@ -372,7 +382,7 @@ draw_form = function(state)
   local buf = state.bufs.form
   if not vim.api.nvim_buf_is_valid(buf) then return end
   if not state.reply then return put_lines(buf, 0, { "asking spellbook for the form…" }) end
-  local layout = form.layout(state.form, state.reply)
+  local layout = form.layout(state.form, state.reply, vim.api.nvim_win_get_width(state.wins.form) - 1)
   local editing = state.editing
   if editing then
     if #layout.lines ~= #state.layout.lines then return end -- drawn when you finish typing
@@ -496,7 +506,10 @@ local function start_typing(state, at, how, first, fresh)
   local line = vim.api.nvim_buf_get_lines(buf, at.row - 1, at.row, false)[1]
   local input = form.input(state.reply, at.input)
   local e = { row = at.row, at = form.focus_of(at), what = at.what, input = input.name, fresh = fresh }
-  if at.what == "input" then
+  if at.what == "table" or at.what == "column" then
+    e.what, e.address, e.before = "name", at.address, at.name
+    e.prefix, e.rest, e.width = line:sub(1, at.from), line:sub(at.to + 1), at.to - at.from
+  elseif at.what == "input" then
     e.prefix, e.rest, e.width = line:sub(1, at.value_col), "", 0
     e.before, e.was_given = state.form.given[input.name] or input.value or "", state.form.given[input.name] ~= nil
   else
@@ -533,6 +546,7 @@ local function done_typing(state)
   vim.schedule(function()
     if state.closed then return end
     if e.what == "input" then return finish_input(state, e, text, how) end
+    if e.what == "name" then return finish_name(state, e, text, how) end
     finish_cell(state, e, text, how)
   end)
 end
@@ -561,6 +575,18 @@ finish_cell = function(state, e, text, how)
   local at = form.stop_of(state.layout, e.at)
   if how == "next" then return arrive(state, form.next_needed(state.layout, state.form, input, at)) end
   if how == "tab" then return arrive(state, form.step(state.layout, at, 1)) end
+  move_to(state, at)
+end
+
+-- Keep TEXT as the name E was typing, of a table or a column: no pair when it is empty or as it
+-- was, none either when it is the name the rules proposed (a rename back). Then Enter and Tab go
+-- to the next stop, Esc stays.
+finish_name = function(state, e, text, how)
+  local input = form.input(state.reply, e.input)
+  if text ~= "" and text ~= e.before then form.rename(state.form, input, e.address, text) end
+  edited(state)
+  local at = form.stop_of(state.layout, e.at)
+  if how then return arrive(state, form.step(state.layout, at, 1)) end
   move_to(state, at)
 end
 
@@ -631,6 +657,15 @@ local function add_row(state, input)
   start_typing(state, current_stop(state), "c", nil, true)
 end
 
+-- Open the menu of the judgement at the stop AT of the tables INPUT; its pick is sent as a pair.
+local function pick_judgement(state, at, input)
+  form.choose_judgement(state.form, input, at.address, function()
+    if state.closed then return end
+    edited(state)
+    move_to(state, form.stop_of(state.layout, at))
+  end)
+end
+
 -- Enter, Space or `i` on the focused field (KEY says which): type a text value or cell, open a
 -- menu, toggle a checkbox (Space, Enter), add a row on the add line.
 local function act(state, key)
@@ -638,6 +673,8 @@ local function act(state, key)
   if not at then return end
   local kind, input, column = kind_of(state, at)
   if kind == "add" then return add_row(state, input) end
+  if kind == "none" then return end
+  if kind == "judgement" then return pick_judgement(state, at, input) end
   if kind == "menu" or kind == "suggested" then return open_at(state, at) end
   if kind == "checkbox" then
     if key == "i" then return end
@@ -647,12 +684,23 @@ local function act(state, key)
   if key ~= "<Space>" then start_typing(state, at, "i") end
 end
 
+-- `u`: on a renamed table or column of a tables input, put the proposed name back.
+local function undo_rename(state)
+  local at = current_stop(state)
+  if not at or (at.what ~= "table" and at.what ~= "column") then return end
+  local input = form.input(state.reply, at.input)
+  local row = form.table_row(input, at.address)
+  if not row or (row.status ~= "renamed" and not form.table_value(state.form, input, at.address)) then return end
+  form.set_table_change(state.form, input, at.address, nil)
+  edited(state)
+end
+
 -- `c`, `cc` or `S`: clear a text field or cell and start typing; on a menu or suggested cell, open it.
 local function clear_key(state)
   local at = current_stop(state)
   if not at then return end
   local kind = kind_of(state, at)
-  if kind == "text" then return start_typing(state, at, "c") end
+  if kind == "text" or kind == "name" then return start_typing(state, at, "c") end
   if kind == "menu" or kind == "suggested" then open_at(state, at) end
 end
 
@@ -662,13 +710,14 @@ local function a_key(state)
   local at = current_stop(state)
   if not at then return end
   local kind, input = kind_of(state, at)
-  if at.what ~= "input" then return add_row(state, input) end
+  if at.what == "item" or at.what == "add" then return add_row(state, input) end
   if kind == "text" then start_typing(state, at, "i") end
 end
 
 local function append_key(state)
   local at = current_stop(state)
-  if at and kind_of(state, at) == "text" then start_typing(state, at, "i") end
+  local kind = at and kind_of(state, at)
+  if kind == "text" or kind == "name" then start_typing(state, at, "i") end
 end
 
 -- `dd`: remove the row under the cursor, the cursor staying on that line's place: the row that
@@ -694,7 +743,7 @@ local function tab(state, by)
 end
 
 -- the printable keys that keep their meaning; every other printable key does nothing
-local KEPT = { h = true, j = true, k = true, l = true, i = true, c = true, a = true, A = true, S = true, d = true, q = true, [":"] = true }
+local KEPT = { h = true, j = true, k = true, l = true, i = true, c = true, a = true, A = true, S = true, d = true, q = true, u = true, [":"] = true }
 
 -- defined below
 local when_shown, apply, full_review
@@ -718,6 +767,7 @@ form_keys = function(state)
   map("n", "<Space>", function() act(state, "<Space>") end)
   map("n", "a", function() a_key(state) end)
   map("n", "dd", function() remove_row(state) end)
+  map("n", "u", function() undo_rename(state) end)
   map("n", "<Tab>", function() tab(state, 1) end)
   map("n", "<S-Tab>", function() tab(state, -1) end)
   for _, lhs in ipairs({ "j", "<Down>" }) do map("n", lhs, on_stop(function(l, at) return form.step_line(l, at, 1) end)) end
@@ -777,7 +827,9 @@ typing_keys = function(state, map)
   inside("<C-u>", function(col, e) return col > #e.prefix end)
   inside("<Del>", function(col, e) return col < #e.prefix + #(typed(state) or e.last) end)
   -- a cell's text goes between `:` and `,` in the comma text, and `?` ends an item there
-  for _, key in ipairs({ ",", ":", "?" }) do inside(key, function(_, e) return e.what == "input" end) end
+  for _, key in ipairs({ ",", ":", "?" }) do inside(key, function(_, e) return e.what == "input" or (e.what == "name" and key ~= ",") end) end
+  -- and a name in a tables input is joined with `address=` and `,`
+  inside("=", function(_, e) return e.what ~= "name" end)
 end
 
 -- ---- the key line ----
@@ -791,6 +843,9 @@ local FORM_KEYS = {
   menu_cell = "Enter/Space choose · " .. MOVE_IN_TABLE,
   suggested_cell = "Enter/Space/i pick · " .. MOVE_IN_TABLE,
   checkbox = "Space toggle · " .. MOVE_IN_TABLE,
+  name = "i/Enter/c edit name · u put back the proposed name · Tab/j/k move",
+  judgement = "Enter/Space choose · Tab/j/k move",
+  none = "Tab/j/k move",
   add = "Enter/a add a field · Tab/j/k move",
 }
 local FORM_TAIL = " · C-s apply · C-o full review · Esc close "
@@ -860,6 +915,7 @@ refresh = function(state)
     if not still(state, asked) then return end
     if reply.stop then return show(state, asked, nil, reply.stop) end
     state.reply = reply
+    form.note_proposed(state.form, reply)
     draw_form(state)
     local problem = form.problem(reply)
     if problem then return show(state, asked, nil, problem) end
