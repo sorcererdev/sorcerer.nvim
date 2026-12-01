@@ -667,6 +667,108 @@ describe("sorcerer.spellbook_window", function()
     assert.equals("note/input", focused())
   end)
 
+
+  -- ---- tick boxes (the `picks` control), inputs not asked, `from the record` ----
+
+  -- a root form with a picks input after it: add_entry new, log_set left out, edit_all made
+  local function picks_form(over)
+    local picks = vim.tbl_extend("force", {
+      name = "methods", label = "Methods", help = "The methods to write a command for", control = "picks",
+      items = {
+        { name = "add_entry", label = "add_entry(exercise)", state = "new" },
+        { name = "log_set", label = "log_set(entry, reps, weight)", state = "left out" },
+        { name = "drop_set", label = "drop_set(entry)", state = "new" },
+        { name = "rename", label = "rename(title)", state = "made" },
+      },
+      value = "add_entry,drop_set", default_uses = {}, optional = false, problem = vim.NIL,
+    }, over or {})
+    return { inputs = { root_form().inputs[1], picks } }
+  end
+
+  it("picks_draw_states", function()
+    start({ ["spellbook.form"] = picks_form() })
+    local form = open_form("shape", "Methods")
+    local _, first = line_of(form, "add_entry")
+    assert.truthy(first:find("Methods%s+%[x%] add_entry%(exercise%)%s+new"), first)
+    local _, left = line_of(form, "log_set")
+    assert.truthy(left:find("%[ %] log_set%(entry, reps, weight%)%s+left out"), left)
+    -- the word is text of the line itself, so a narrow pane cannot cut it off
+    local raw = vim.api.nvim_buf_get_lines(form, 0, -1, false)
+    assert.truthy(table.concat(raw, "\n"):find("log_set%(entry, reps, weight%)%s+left out"))
+    local _, made = line_of(form, "rename")
+    assert.truthy(made:find("%[%-%] rename%(title%)%s+made"), made)
+  end)
+
+  it("space_toggles_and_sends_the_value", function()
+    start({ ["spellbook.form"] = picks_form() })
+    local form, win = open_form("shape", "Methods")
+    cursor_on(form, win, "log_set")
+    assert.equals("methods/pick/2", focused())
+    feed("<Space>")
+    S.wait(function() return last_given().methods == "add_entry,log_set,drop_set" end)
+    assert.truthy(select(2, line_of(form, "log_set")):find("%[x%] log_set"))
+    feed("x")
+    S.wait(function() return last_given().methods == "add_entry,drop_set" end)
+    assert.truthy(select(2, line_of(form, "log_set")):find("%[ %] log_set"))
+    feed("<CR>")
+    S.wait(function() return last_given().methods == "add_entry,log_set,drop_set" end)
+    -- `i` edits nothing, and no key types into a box
+    feed("i")
+    assert.is_nil(window.editing())
+    assert.equals("add_entry,log_set,drop_set", last_given().methods)
+    -- unticking every box is sent as empty, which ticks nothing
+    cursor_on(form, win, "add_entry")
+    feed("<Space>")
+    cursor_on(form, win, "log_set")
+    feed("<Space>")
+    cursor_on(form, win, "drop_set")
+    feed("<Space>")
+    S.wait(function() return last_given().methods == "" end)
+  end)
+
+  it("made_items_are_not_stops", function()
+    start({ ["spellbook.form"] = picks_form() })
+    local form, win = open_form("shape", "Methods")
+    cursor_on(form, win, "drop_set")
+    assert.equals("methods/pick/3", focused())
+    local before = #S.logged(log, "spellbook.form")
+    -- past the last box, the cursor does not rest on the made item
+    feed("j")
+    assert.is_not.equals("methods/pick/4", focused())
+    vim.api.nvim_win_set_cursor(win, { (line_of(form, "rename")), 0 })
+    vim.api.nvim_exec_autocmds("CursorMoved", { buffer = form })
+    assert.is_not.equals("methods/pick/4", focused())
+    feed("<Space>")
+    assert.equals(before, #S.logged(log, "spellbook.form"))
+    assert.is_nil(last_given().methods)
+  end)
+
+  it("remembered_input_shows_from_the_record", function()
+    start({ ["spellbook.form"] = picks_form({ note = "from the record" }) })
+    local form, win = open_form("shape", "Methods")
+    local _, first = line_of(form, "add_entry")
+    assert.truthy(first:find("from the record", 1, true), first)
+  end)
+
+  it("a_remembered_menu_says_from_the_record_until_you_give_it_a_value", function()
+    local reply = picks_form()
+    reply.inputs[2] = { name = "writes", label = "Who may change it", help = "h", control = "menu",
+      choices = { { value = "any-signed-in" }, { value = "read-only" } }, allow_new = false, new = false,
+      value = "any-signed-in", note = "from the record", default_uses = {}, optional = false, problem = vim.NIL }
+    start({ ["spellbook.form"] = reply })
+    local form = open_form("shape", "Who may change it")
+    assert.truthy(select(2, line_of(form, "Who may change it")):find("from the record", 1, true))
+  end)
+
+  it("an_input_the_server_left_out_is_not_drawn_or_sent", function()
+    start({ ["spellbook.form"] = picks_form() })
+    local form = open_form("shape", "Methods")
+    assert.is_nil(line_of(form, "Who may change it"))
+    S.wait(function() return #S.logged(log, "spellbook.plan") == 1 end)
+    assert.is_nil(S.logged(log, "spellbook.plan")[1][2].writes)
+    assert.equals("add_entry,drop_set", S.logged(log, "spellbook.plan")[1][2].methods)
+  end)
+
   it("not_read_root_shows_its_sentence", function()
     local why = "src/features/plans/domain/plan.rs: holds two roots, Plan and Routine: keep one aggregate per file"
     start({ ["spellbook.form"] = root_form({ value = "Plan", read = vim.NIL, not_read = why }) })
@@ -1129,5 +1231,4 @@ describe("sorcerer.spellbook_window", function()
     assert.is_nil(pane("form"))
     assert.equals("persistence", S.logged(log, "spellbook.plan")[1][1])
     assert.equals("Workout", S.logged(log, "spellbook.plan")[1][2].root)
-  end)
-end)
+  end)end)

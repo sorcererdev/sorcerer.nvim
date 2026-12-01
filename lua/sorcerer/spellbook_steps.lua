@@ -121,9 +121,9 @@ end
 -- The sentence the check run is refused or failed with, shown under the step; the output of a
 -- failed check goes to a split.
 local function show_output_tail(tail)
-  if tail == nil or tail == vim.NIL or tail == "" then return end
+  if tail == nil or tail == vim.NIL or tail == "" then return false end
   local lines = type(tail) == "table" and tail or vim.split(tail, "\n", { plain = true })
-  if #lines == 0 then return end
+  if #lines == 0 then return false end
   vim.cmd("botright new")
   local buf = vim.api.nvim_get_current_buf()
   vim.bo[buf].buftype, vim.bo[buf].bufhidden, vim.bo[buf].swapfile = "nofile", "wipe", false
@@ -131,6 +131,7 @@ local function show_output_tail(tail)
   vim.bo[buf].modifiable = false
   vim.api.nvim_buf_set_name(buf, "spellbook check output")
   vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer = buf, nowait = true })
+  return true
 end
 
 -- A reply carrying a `stop` (a sentence the server refuses with) names it; the checklist keeps it.
@@ -232,25 +233,65 @@ local function run_check(client, sequence, root, step, handler)
   spellbook.command(client, "spellbook.check", { sequence, root, step }, handler)
 end
 
--- `r`: check the step under the cursor, showing `checking…` on its line until the server answers.
-local function recheck(state)
-  local step = step_here(state)
-  if not step then return end
-  if state.checking then return end
-  local reply = state.reply
-  state.checking = step.number
+-- True when STEP's check is worth running before a later step's: it has one, it is not passed (it
+-- was not run, or its files changed), and no hole is open in its files (a check would only fail
+-- on the placeholders).
+local function is_stale(step)
+  local check = step.check
+  if not check or check == vim.NIL then return false end
+  if check.state ~= "not run" and check.state ~= "files changed" then return false end
+  for _, note in ipairs(step.notes or {}) do
+    if note:find("holes? open") then return false end
+  end
+  return true
+end
+
+-- The first step before TARGET (a step number) in REPLY whose check is stale, or nil.
+local function first_stale_before(reply, target)
+  for _, step in ipairs(reply.steps or {}) do
+    if step.number >= target then return nil end
+    if is_stale(step) then return step end
+  end
+end
+
+-- True when the answer to the check of step NUMBER says it did not pass: a stop, a problem, or the
+-- step's check failed.
+local function check_did_not_pass(answer, number)
+  if stop_of(answer) or (answer.problem and answer.problem ~= vim.NIL) then return true end
+  for _, step in ipairs(answer.steps or {}) do
+    if step.number == number and step.check and step.check ~= vim.NIL and step.check.state == "failed" then return true end
+  end
+  return false
+end
+
+-- Run the checks that lead to TARGET (a step number) from REPLY, in order: each earlier step whose
+-- check is stale, then TARGET itself. Stops at the first that did not pass and shows it. Each
+-- answer redraws the checklist, which also frees the steps that waited on the one just checked.
+local function run_checks_to(state, reply, target)
+  local step = first_stale_before(reply, target)
+  local number = step and step.number or target
+  state.checking = number
   draw(state)
-  run_check(state.client, reply.sequence, reply.root, step.number, function(answer)
+  run_check(state.client, reply.sequence, reply.root, number, function(answer)
     if current ~= state then return end
     state.checking = nil
     if stop_of(answer) then
-      state.stops = { [step.number] = stop_of(answer) }
+      state.stops = { [number] = stop_of(answer) }
       return draw(state)
     end
     local problem = answer.problem
-    show(state.client, answer, { step_number = step.number, stops = problem and { [step.number] = problem } or nil })
-    show_output_tail(answer.output_tail)
+    show(state.client, answer, { step_number = number, stops = problem and { [number] = problem } or nil })
+    if show_output_tail(answer.output_tail) or number == target or check_did_not_pass(answer, number) then return end
+    run_checks_to(current, answer, target)
   end)
+end
+
+-- `r`: check the step under the cursor, after each earlier step whose check is stale (an edit of
+-- the root file leaves them all so), in order. The line shows `checking…` until the server answers.
+local function recheck(state)
+  local step = step_here(state)
+  if not step or state.checking then return end
+  run_checks_to(state, state.reply, step.number)
 end
 
 -- `o`: pick another root from the reply's menu, and ask the steps for it.
