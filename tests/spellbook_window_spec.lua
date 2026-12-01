@@ -973,6 +973,8 @@ describe("sorcerer.spellbook_window", function()
     -- typing the proposed name over the record's does the same
     S.stop_all()
     S.close_floats()
+    -- Neovim 0.10 raises when :edit reattaches a buffer whose client was stopped: start afresh
+    vim.cmd("silent! %bwipeout!")
     form, win = open_real("record_plain", { [reps .. "=reps"] = "record_put_back" })
     cursor_at(form, win, "repetitions int", "repetitions")
     feed("creps<Esc>")
