@@ -531,10 +531,10 @@ local function name_shown(form, input, row)
   return row.name
 end
 
--- COLUMN as drawn after its name: its kind, `NULL` when it may be empty, `→ table` for a reference.
--- Example: `owner_id TEXT → users`, `notes TEXT NULL`.
+-- COLUMN as drawn after its name: its kind, `optional` when it may be empty, `→ table` for a reference.
+-- Example: `owner_id TEXT → users`, `notes TEXT optional`.
 local function column_text(name, column)
-  return name .. " " .. column.shown .. (column.nullable and " NULL" or "")
+  return name .. " " .. column.shown .. (column.nullable and " optional" or "")
     .. ((M.present(column.target) and column.target ~= "") and (" → " .. column.target) or "")
 end
 
