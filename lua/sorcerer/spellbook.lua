@@ -402,7 +402,7 @@ end
 -- a generation (no FIXED) the buffers it landed in are saved when they were clean before, as the
 -- server wrote the changed files no buffer holds: the project builds at once. A fix's and a
 -- sync's buffers stay modified, for you to look at. FIXED: see finish.
-local function apply(client, plan, fixed, applied)
+local function apply(client, plan, fixed, applied, checklist)
   local root = client.config.root_dir
   local unsaved = unsaved_before(root, plan)
   command(client, "spellbook.apply", { plan.id }, function(reply)
@@ -413,13 +413,17 @@ local function apply(client, plan, fixed, applied)
     end
     if not fixed then reply.unsaved = save_landed(root, reply, unsaved) end
     finish(client, reply, fixed)
+    if checklist then
+      require("sorcerer.spellbook_steps").after_apply(client, checklist, holes_to_fill(reply.holes))
+    end
   end)
 end
 
 -- Apply a generation's PLAN from CLIENT: the window's Enter (spellbook_window.lua). APPLIED()
--- runs once the server applied it (not on a stop).
-function M.apply_generation(client, plan, applied)
-  apply(client, plan, nil, applied)
+-- runs once the server applied it (not on a stop). CHECKLIST (`{ sequence, root, step, trusted }`),
+-- when the window was opened from a sequence's checklist, is reported to spellbook_steps.lua.
+function M.apply_generation(client, plan, applied, checklist)
+  apply(client, plan, nil, applied, checklist)
 end
 
 -- the narrowest screen the window opens on; a narrower one gets the prompt chain
@@ -436,15 +440,15 @@ end
 
 -- Open the window, or on a narrow screen the prompts, on the generator NAMED (nil asks which)
 -- with GIVEN, the inputs already answered (`{ name = value }`).
-local function new_with(client, named, given)
+local function new_with(client, named, given, checklist)
   if window_opens(client) then
-    return require("sorcerer.spellbook_window").open(client, { generator = named, given = given })
+    return require("sorcerer.spellbook_window").open(client, { generator = named, given = given, checklist = checklist })
   end
   command(client, "spellbook.generators", {}, function(generators)
     local function with(generator)
       ask_inputs(client, generator, given, function(values)
         make_plan(client, generator, values, false, function(plan)
-          require("sorcerer.spellbook_plan").show(plan, function() apply(client, plan) end)
+          require("sorcerer.spellbook_plan").show(plan, function() apply(client, plan, nil, nil, checklist) end)
         end)
       end)
     end
@@ -458,6 +462,9 @@ local function new_with(client, named, given)
       prompt = "Generator",
       format_item = function(g) return g.name .. " — " .. g.summary end,
     }, function(generator)
+      if generator and generator.kind == "sequence" then
+        return require("sorcerer.spellbook_steps").open(client, { sequence = generator.id })
+      end
       if generator then with(generator) end
     end)
   end)
@@ -481,14 +488,15 @@ end
 -- The code action "Spellbook: <generator> for <Root>" of an aggregate's file (the server's
 -- `spellbook.open`): the window on that generator with the root filled in, or on a narrow screen
 -- the prompts with it filled. ARGUMENTS is `{ generator id, { input = value }, show }`; the last
--- is for VS Code and is ignored here. CTX is the code action's (the client it came from).
+-- is for VS Code and is ignored here. CTX is the code action's (the client it came from); the
+-- checklist (spellbook_steps.lua) adds `checklist`, which an apply then reports back to.
 -- Example: `{ "persistence", { root = "Workout" }, true }` opens `persistence` for Workout.
 function M.open_step(arguments, ctx)
   local generator, given = arguments and arguments[1], (arguments and arguments[2]) or {}
   local client = (ctx and ctx.client_id and vim.lsp.get_client_by_id(ctx.client_id)) or client_here()
   if not client then return say("spellbook: open a file in the project first", vim.log.levels.WARN) end
   if type(generator) ~= "string" then return say("spellbook: the action names no generator", vim.log.levels.WARN) end
-  new_with(client, generator, given)
+  new_with(client, generator, given, ctx and ctx.checklist)
 end
 
 -- ---- :Spellbook fix ----

@@ -203,7 +203,7 @@ function M.open(client, o)
     local named = o.generator and vim.tbl_filter(function(g) return g.id == o.generator end, generators)[1]
     if o.generator and not named then return say(("spellbook: no generator named %s"):format(o.generator), vim.log.levels.WARN) end
     local state = {
-      client = client, root = root, here = here,
+      client = client, root = root, here = here, checklist = o.checklist,
       generators = recent.order(root, generators), query = "", selected = 1,
       changes = 0, shown = -1, timer = assert(vim.uv.new_timer()),
       bufs = {}, wins = {}, group = vim.api.nvim_create_augroup("sorcerer_spellbook_window", { clear = true }),
@@ -299,6 +299,13 @@ local function chosen(state)
   return state.matches[state.selected]
 end
 
+-- Enter on a sequence: close the window, open that sequence's checklist (spellbook_steps.lua).
+local function open_checklist(state, sequence)
+  local client = state.client
+  M.close()
+  require("sorcerer.spellbook_steps").open(client, { sequence = sequence.id })
+end
+
 list_keys = function(state)
   local buf = state.bufs.generators
   local function map(modes, lhs, fn) vim.keymap.set(modes, lhs, fn, { buffer = buf, nowait = true }) end
@@ -307,6 +314,7 @@ list_keys = function(state)
   })
   map({ "n", "i" }, "<CR>", function()
     local generator = chosen(state)
+    if generator and generator.kind == "sequence" then return open_checklist(state, generator) end
     if generator then pick(state, generator, {}) end
   end)
   map("i", "<Down>", function() move_selection(state, 1) end)
@@ -959,7 +967,7 @@ apply = function(state)
   if state.stop then return say(state.stop, vim.log.levels.WARN) end
   if not state.plan then return end
   M.close()
-  spellbook.apply_generation(state.client, state.plan, function() recent.remember(state.root, state.generator.id) end)
+  spellbook.apply_generation(state.client, state.plan, function() recent.remember(state.root, state.generator.id) end, state.checklist)
 end
 
 -- C-o: the plan in the full review float (every new file's text, every hunk), applied from there.
@@ -968,7 +976,7 @@ full_review = function(state)
   if not state.plan then return end
   M.close()
   require("sorcerer.spellbook_plan").show(state.plan, function()
-    spellbook.apply_generation(state.client, state.plan, function() recent.remember(state.root, state.generator.id) end)
+    spellbook.apply_generation(state.client, state.plan, function() recent.remember(state.root, state.generator.id) end, state.checklist)
   end)
 end
 

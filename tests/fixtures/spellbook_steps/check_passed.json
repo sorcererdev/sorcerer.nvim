@@ -1,0 +1,59 @@
+{
+  "sequence": "aggregate",
+  "name": "Aggregate",
+  "input": "root",
+  "roots": [
+    {
+      "name": "Workout",
+      "feature": "workouts"
+    },
+    {
+      "name": "Exercise",
+      "feature": "exercises"
+    }
+  ],
+  "root": "Workout",
+  "trusted": true,
+  "steps": [
+    {
+      "number": 1,
+      "name": "Domain model",
+      "generator": "aggregate",
+      "status": "done",
+      "mark": "✔",
+      "line": "workout.rs · Entry, Set · 2 methods",
+      "notes": [],
+      "check": {
+        "state": "passed",
+        "at": "2026-11-30T09:00:00Z",
+        "command": "cargo test --lib features::workouts::domain"
+      }
+    },
+    {
+      "number": 3,
+      "name": "Use cases",
+      "generator": "usecases",
+      "status": "done",
+      "mark": "✔",
+      "line": "",
+      "notes": [
+        "check passed"
+      ],
+      "check": {
+        "state": "passed",
+        "command": "cargo test --lib features::workouts::usecases"
+      }
+    },
+    {
+      "number": 4,
+      "name": "Routes and pages",
+      "status": "waits",
+      "mark": "○",
+      "notes": [
+        "waits for step 3"
+      ]
+    }
+  ],
+  "output_tail": null,
+  "problem": null
+}

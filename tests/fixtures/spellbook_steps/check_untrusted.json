@@ -1,0 +1,3 @@
+{
+  "stop": "check not run: trust this project (spellbook trust) to let the editor run cargo test --lib features::workouts::usecases"
+}
