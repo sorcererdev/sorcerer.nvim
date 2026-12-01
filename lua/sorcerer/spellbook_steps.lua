@@ -51,7 +51,9 @@ local function layout(state)
   local lines, step_rows, dim_rows = {}, {}, {}
   local label = reply.root or "?"
   for _, root in ipairs(reply.roots or {}) do
-    if root.value == reply.root then label = root.label or root.value end
+    if M.root_key(reply.roots, root) == reply.root or root.name == reply.root then
+      label = root.feature .. " · " .. root.name
+    end
   end
   table.insert(lines, (" Root  %s ▾  (o)"):format(label))
   table.insert(lines, "")
@@ -72,6 +74,16 @@ local function layout(state)
   table.insert(lines, KEYS)
   table.insert(dim_rows, #lines)
   return lines, step_rows, dim_rows
+end
+
+-- What to send the server to name ROOT (`{ name, feature }`) among ROOTS: its name, or
+-- `feature::Name` when two features have a root of that name.
+-- Example: `Workout`; with two `Workout`s, `workouts::Workout`.
+function M.root_key(roots, root)
+  for _, other in ipairs(roots) do
+    if other ~= root and other.name == root.name then return root.feature .. "::" .. root.name end
+  end
+  return root.name
 end
 
 -- Draw STATE's reply into its buffer and size the float to it.
@@ -171,8 +183,6 @@ end
 
 -- The root the current buffer is about, guessed from its text: the name under the cursor when it
 -- is a struct the buffer declares, else the first `struct Name` in it. Nil when it has none.
--- The server needs a root to answer (`spellbook.steps [sequence, root]`), and lists the roots only
--- in its answer, so this is how the first ask is made.
 local function root_of_buffer()
   local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
   local word = vim.fn.expand("<cword>")
@@ -180,29 +190,24 @@ local function root_of_buffer()
   return text:match("struct%s+([%a_][%w_]*)")
 end
 
--- The root to ask the first checklist for: `o.root`, the aggregate the buffer holds, else typed in.
--- ASKED(root) is called with nil when none was given.
-local function first_root(o, asked)
-  local root = o.root or root_of_buffer()
-  if root then return asked(root) end
-  vim.ui.input({ prompt = "Root (the aggregate's name): " }, function(typed)
-    asked(typed ~= "" and typed or nil)
-  end)
-end
-
 -- Open the checklist of `o.sequence` on CLIENT for the root `o.root`, else the aggregate the
--- current buffer holds, else the one typed in. `o.reply` is a steps reply already in hand (after
--- a check), drawn without asking again.
+-- current buffer holds, else the server's first root (it answers `spellbook.steps [sequence]`
+-- for that one). A guess the server does not know is dropped, and the server picks. `o.reply` is
+-- a steps reply already in hand (after a check), drawn without asking again.
 function M.open(client, o)
   o = o or {}
   M.close()
   if o.reply then return show(client, o.reply, o) end
-  first_root(o, function(root)
-    if not root then return end
-    ask_steps(client, o.sequence, root, function(reply)
-      if stop_of(reply) then return say(stop_of(reply), vim.log.levels.WARN) end
-      show(client, reply, o)
-    end)
+  local guess = o.root or root_of_buffer()
+  ask_steps(client, o.sequence, guess, function(reply)
+    if stop_of(reply) and guess and not o.root then
+      return ask_steps(client, o.sequence, nil, function(again)
+        if stop_of(again) then return say(stop_of(again), vim.log.levels.WARN) end
+        show(client, again, o)
+      end)
+    end
+    if stop_of(reply) then return say(stop_of(reply), vim.log.levels.WARN) end
+    show(client, reply, o)
   end)
 end
 
@@ -242,7 +247,8 @@ local function recheck(state)
       state.stops = { [step.number] = stop_of(answer) }
       return draw(state)
     end
-    show(state.client, answer, { step_number = step.number })
+    local problem = answer.problem
+    show(state.client, answer, { step_number = step.number, stops = problem and { [step.number] = problem } or nil })
     show_output_tail(answer.output_tail)
   end)
 end
@@ -253,10 +259,10 @@ local function other_root(state)
   if #roots == 0 then return end
   vim.ui.select(roots, {
     prompt = "Root",
-    format_item = function(root) return root.label or root.value end,
+    format_item = function(root) return root.feature .. " · " .. root.name end,
   }, function(root)
     if not root or current ~= state then return end
-    M.open(state.client, { sequence = state.reply.sequence, root = root.value })
+    M.open(state.client, { sequence = state.reply.sequence, root = M.root_key(roots, root) })
   end)
 end
 
@@ -292,7 +298,11 @@ end
 function M.after_apply(client, checklist, holes_left)
   if not checklist or holes_left > 0 then return end
   local function reopen(reply)
-    M.open(client, { sequence = checklist.sequence, root = checklist.root, reply = reply, step_number = checklist.step })
+    local problem = reply.problem
+    M.open(client, {
+      sequence = checklist.sequence, root = checklist.root, reply = reply, step_number = checklist.step,
+      stops = problem and { [checklist.step] = problem } or nil,
+    })
     if reply then show_output_tail(reply.output_tail) end
   end
   if not checklist.trusted then

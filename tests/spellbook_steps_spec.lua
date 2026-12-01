@@ -71,6 +71,32 @@ describe("sorcerer.spellbook_steps", function()
     S.wait(function() return steps.lines() ~= nil end)
   end
 
+  it("two_roots_of_one_name_are_sent_with_their_feature", function()
+    local roots = { { name = "Workout", feature = "workouts" }, { name = "Workout", feature = "archive" },
+      { name = "Exercise", feature = "exercises" } }
+    assert.equals("archive::Workout", steps.root_key(roots, roots[2]))
+    assert.equals("Exercise", steps.root_key(roots, roots[3]))
+  end)
+
+  it("a_check_already_running_is_shown_as_sent", function()
+    start({ ["spellbook.check"] = fixture("check_running") })
+    open_checklist()
+    local buf, win = steps.pane()
+    vim.api.nvim_win_set_cursor(win, { row_of("Use cases"), 0 })
+    S.press(buf, "r")
+    local sentence = fixture("check_running").stop
+    S.wait(function() return text():find(sentence, 1, true) ~= nil end)
+  end)
+
+  it("a_problem_is_shown_as_sent", function()
+    start({ ["spellbook.check"] = fixture("check_problem") })
+    open_checklist()
+    local buf, win = steps.pane()
+    vim.api.nvim_win_set_cursor(win, { row_of("Use cases"), 0 })
+    S.press(buf, "r")
+    S.wait(function() return text():find("files changed while the check ran (stow/workout.txt): run it again", 1, true) ~= nil end)
+  end)
+
   it("picker_lists_sequences", function()
     start({ ["spellbook.form"] = {} })
     vim.cmd("Spellbook new")
@@ -87,12 +113,10 @@ describe("sorcerer.spellbook_steps", function()
     end
     vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "> sequence" })
     vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
-    -- the buffer holds no aggregate, so the root is asked
-    local asked = S.pickers({ "Workout" })
+    -- the buffer holds no aggregate, so the server picks the root
     S.press(buf, "<CR>")
     S.wait(function() return steps.lines() ~= nil end)
-    assert.equals("Root (the aggregate's name): ", asked.input[1].prompt)
-    assert.same({ "aggregate-sequence", "Workout" }, S.logged(log, "spellbook.steps")[1])
+    assert.same({ "aggregate-sequence" }, S.logged(log, "spellbook.steps")[1])
     assert.truthy(text():find("Domain model", 1, true))
     assert.equals(0, #S.logged(log, "spellbook.form"))
   end)

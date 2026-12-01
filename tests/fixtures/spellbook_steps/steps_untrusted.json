@@ -4,12 +4,12 @@
   "input": "root",
   "roots": [
     {
-      "value": "Workout",
-      "label": "workouts · Workout"
+      "name": "Workout",
+      "feature": "workouts"
     },
     {
-      "value": "Exercise",
-      "label": "exercises · Exercise"
+      "name": "Exercise",
+      "feature": "exercises"
     }
   ],
   "root": "Workout",
