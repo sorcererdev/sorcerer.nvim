@@ -181,6 +181,35 @@ describe("sorcerer.spellbook_window", function()
     assert.equals("src/b.py", asked[3])
   end)
 
+  it("arrows_past_the_last_line_scroll_the_list", function()
+    local many = {}
+    for i = 1, 30 do table.insert(many, generator(("gen%02d"):format(i), "G", "one of many")) end
+    start({ ["spellbook.generators"] = many, ["spellbook.form"] = shape_form() })
+    vim.cmd("Spellbook new")
+    S.wait(function() return pane("generators") ~= nil and #listed() > 0 end)
+    local buf, win = pane("generators")
+    local height = vim.api.nvim_win_get_height(win)
+    assert.is_true(height < 31, "the list must be shorter than its generators for this spec")
+    vim.api.nvim_set_current_win(win)
+    feed("A" .. string.rep("<Down>", 20) .. "<Esc>")
+    -- the selected one is drawn on a line the pane shows, under the search line
+    local row, line = line_of(buf, "▸")
+    assert.truthy(line and line:find("gen21", 1, true), vim.inspect(vim.api.nvim_buf_get_lines(buf, 0, -1, false)))
+    assert.is_true(row >= 2 and row <= height, ("row %d of %d"):format(row, height))
+    -- back up to the top: the first one shows again
+    feed("A" .. string.rep("<Up>", 20) .. "<Esc>")
+    row, line = line_of(buf, "▸")
+    assert.equals(2, row)
+    assert.truthy(line:find("gen01", 1, true))
+    -- Enter in normal mode on a shown line picks the generator drawn there
+    feed("A" .. string.rep("<Down>", 20) .. "<Esc>")
+    row = line_of(buf, "▸")
+    vim.api.nvim_win_set_cursor(win, { row, 0 })
+    S.press(buf, "<CR>")
+    S.wait(function() return #S.logged(log, "spellbook.form") == 1 end)
+    assert.equals("gen21", S.logged(log, "spellbook.form")[1][1])
+  end)
+
   -- the given of the last `spellbook.form` asked
   local function last_given() local all = S.logged(log, "spellbook.form"); return all[#all] and all[#all][2] or {} end
 
