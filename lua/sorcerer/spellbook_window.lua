@@ -638,7 +638,9 @@ local function keep_cursor_on_text(state)
   if not e then return end
   local row, col = unpack(vim.api.nvim_win_get_cursor(state.wins.form))
   if row ~= e.row then return vim.cmd("stopinsert") end
-  local last = #e.prefix + #(e.last or "")
+  -- Neovim moves the cursor (CursorMovedI) before it reports the key's text (TextChangedI), so
+  -- `e.last` is one key behind here: the end of the text is read from the line itself.
+  local last = #e.prefix + #(typed(state) or e.last or "")
   if col < #e.prefix or col > last then
     vim.api.nvim_win_set_cursor(state.wins.form, { row, math.min(math.max(col, #e.prefix), last) })
   end

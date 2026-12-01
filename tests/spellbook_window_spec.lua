@@ -401,6 +401,48 @@ describe("sorcerer.spellbook_window", function()
     S.wait(function() return last_given().fields == "dueon:text" end)
   end)
 
+  -- Type KEYS one at a time into the focused field, starting it with START_KEY (a form key such
+  -- as `c`), as a person types: Neovim draws and runs its autocommands between keys, and each key
+  -- waits for the form's reply to the one before (at most 150ms, for a cell that asks nothing).
+  -- Insert mode stays on between keys: they are fed from a timer while `feedkeys` with `x!` holds
+  -- Neovim in insert mode until the last key, `<Esc>`, ends it.
+  local function type_slowly(start_key, keys)
+    local left = vim.split(keys, "")
+    local asked, waited, since_reply = #S.logged(log, "spellbook.form"), 0, nil
+    local function feed_key(key) vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(key, true, false, true), "t", false) end
+    local timer = vim.uv.new_timer()
+    timer:start(10, 10, vim.schedule_wrap(function()
+      waited = waited + 1
+      if not since_reply and #S.logged(log, "spellbook.form") > asked then since_reply = waited end
+      -- a few ticks after the reply, so it has been drawn
+      if not ((since_reply and waited - since_reply >= 5) or waited >= 15) then return end
+      asked, waited, since_reply = #S.logged(log, "spellbook.form"), 0, nil
+      if #left > 0 then return feed_key(table.remove(left, 1)) end
+      timer:stop()
+      timer:close()
+      feed_key("<Esc>")
+    end))
+    vim.api.nvim_feedkeys(start_key, "mx!", false)
+  end
+
+  it("typing a value one key at a time, replies redrawing the form between keys, keeps the cursor after what you typed", function()
+    start({ ["spellbook.form"] = shape_form() })
+    local form, win = open_form("shape", "Model")
+    cursor_on(form, win, "Model")
+    type_slowly("c", "workout")
+    local _, model = line_of(form, "Model")
+    assert.truthy(model:find("Model%s+workout"), model)
+    S.wait(function() return last_given().model == "workout" end)
+  end)
+
+  it("typing a row's cell one key at a time keeps the cursor after what you typed", function()
+    start({ ["spellbook.form"] = shape_form() })
+    local form, win = open_form("shape", "Fields")
+    cursor_on(form, win, "title", "Name")
+    type_slowly("c", "workout")
+    S.wait(function() return last_given().fields == "workout:text" end)
+  end)
+
   it("leaving the form while typing keeps the text and ends the typing", function()
     start({ ["spellbook.form"] = shape_form() })
     local form, win = open_form("shape", "Model")
@@ -837,6 +879,14 @@ describe("sorcerer.spellbook_window", function()
     assert.truthy(text():find("record%s+workouts.workout.toml · current"))
     -- the input's help is under the form while the cursor is on the root; the tables' is on a name
     assert.truthy(line_of(form, "The aggregate to persist."))
+  end)
+
+  it("typing a column's name one key at a time keeps the cursor after what you typed", function()
+    local pair = "Workout.entries.sets.reps=repetitions"
+    local form, win = open_tables({ { given = { tables = pair }, reply = persistence_form({ renames = { ["Workout.entries.sets.reps"] = "repetitions" }, value = pair }) } })
+    cursor_at(form, win, "reps INTEGER", "reps")
+    type_slowly("c", "repetitions")
+    S.wait(function() return last_given().tables == pair end)
   end)
 
   it("renaming_a_column_sends_the_pair", function()
