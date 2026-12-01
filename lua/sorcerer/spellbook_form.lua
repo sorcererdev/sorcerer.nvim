@@ -448,11 +448,15 @@ draw_picks = function(drawn, form, input, label)
     local box = item.state == "made" and "[-]" or (item.ticked and "[x]" or "[ ]")
     local lead = index == 1 and label or indent
     local line = lead .. box .. " " .. item.label
-    local chunks = { { "  " .. item.state, PICK_STATE_GROUP[item.state] or "Comment" } }
+    -- the state word is text of the line, not virtual text, so a narrow pane cannot cut it off
+    local chunks = {}
     if index == 1 and M.present(input.note) and input.note ~= "" and not form.given[input.name] then
       table.insert(chunks, { "  " .. input.note, "Comment" })
     end
-    put(drawn, line, { input = input.name, what = "pick", item = index }, chunks)
+    put(drawn, line .. "  " .. item.state, { input = input.name, what = "pick", item = index }, chunks)
+    table.insert(drawn.marks, {
+      row = #drawn.lines - 1, from = #line + 2, to = #line + 2 + #item.state, group = PICK_STATE_GROUP[item.state] or "Comment",
+    })
     if item.state == "made" then
       table.insert(drawn.marks, { row = #drawn.lines - 1, line_group = "Comment" })
     else
