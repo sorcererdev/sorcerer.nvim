@@ -67,7 +67,7 @@ describe("sorcerer.spellbook_steps", function()
   end
 
   local function open_checklist()
-    steps.open(S.clients()[1], { sequence = "aggregate" })
+    steps.open(S.clients()[1], { sequence = "aggregate", root = "Workout" })
     S.wait(function() return steps.lines() ~= nil end)
   end
 
@@ -87,9 +87,12 @@ describe("sorcerer.spellbook_steps", function()
     end
     vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "> sequence" })
     vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+    -- the buffer holds no aggregate, so the root is asked
+    local asked = S.pickers({ "Workout" })
     S.press(buf, "<CR>")
     S.wait(function() return steps.lines() ~= nil end)
-    assert.equals("aggregate-sequence", S.logged(log, "spellbook.steps")[1][1])
+    assert.equals("Root (the aggregate's name): ", asked.input[1].prompt)
+    assert.same({ "aggregate-sequence", "Workout" }, S.logged(log, "spellbook.steps")[1])
     assert.truthy(text():find("Domain model", 1, true))
     assert.equals(0, #S.logged(log, "spellbook.form"))
   end)
@@ -158,6 +161,16 @@ describe("sorcerer.spellbook_steps", function()
     assert.truthy(text():find("check passed", 1, true))
     assert.is_nil(text():find("check not run", 1, true))
     assert.truthy(text():find("✔ 3  Use cases", 1, true))
+  end)
+
+  it("the_root_comes_from_the_aggregate_in_the_buffer", function()
+    start()
+    vim.fn.writefile({ "pub struct Exercise {", "}", "pub struct Workout {", "}" }, root .. "/src/b.py")
+    vim.cmd("edit! " .. vim.fn.fnameescape(root .. "/src/b.py"))
+    vim.api.nvim_win_set_cursor(0, { 3, 12 })
+    steps.open(S.clients()[1], { sequence = "aggregate" })
+    S.wait(function() return steps.lines() ~= nil end)
+    assert.same({ "aggregate", "Workout" }, S.logged(log, "spellbook.steps")[1])
   end)
 
   it("R_asks_the_steps_again", function()

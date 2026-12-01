@@ -169,38 +169,40 @@ local function ask_steps(client, sequence, root, handler)
   spellbook.command(client, "spellbook.steps", { sequence, root }, handler)
 end
 
--- The root the current buffer is about: a root's name under the cursor or, failing that, one
--- the buffer declares (`struct Workout`), among the reply's ROOTS. Nil when the buffer is none.
-local function root_of_buffer(roots)
-  local word = vim.fn.expand("<cword>")
-  for _, root in ipairs(roots or {}) do
-    if root.value == word then return root.value end
-  end
+-- The root the current buffer is about, guessed from its text: the name under the cursor when it
+-- is a struct the buffer declares, else the first `struct Name` in it. Nil when it has none.
+-- The server needs a root to answer (`spellbook.steps [sequence, root]`), and lists the roots only
+-- in its answer, so this is how the first ask is made.
+local function root_of_buffer()
   local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
-  for _, root in ipairs(roots or {}) do
-    if text:find("struct%s+" .. vim.pesc(root.value) .. "%f[%W]") then return root.value end
-  end
+  local word = vim.fn.expand("<cword>")
+  if word ~= "" and text:find("struct%s+" .. vim.pesc(word) .. "%f[%W]") then return word end
+  return text:match("struct%s+([%a_][%w_]*)")
 end
 
--- Open the checklist of `o.sequence` on CLIENT: the root is `o.root`, else the aggregate the
--- current buffer holds, else the server's own pick. `o.reply` is a steps reply already in hand
--- (after a check), drawn without asking again.
+-- The root to ask the first checklist for: `o.root`, the aggregate the buffer holds, else typed in.
+-- ASKED(root) is called with nil when none was given.
+local function first_root(o, asked)
+  local root = o.root or root_of_buffer()
+  if root then return asked(root) end
+  vim.ui.input({ prompt = "Root (the aggregate's name): " }, function(typed)
+    asked(typed ~= "" and typed or nil)
+  end)
+end
+
+-- Open the checklist of `o.sequence` on CLIENT for the root `o.root`, else the aggregate the
+-- current buffer holds, else the one typed in. `o.reply` is a steps reply already in hand (after
+-- a check), drawn without asking again.
 function M.open(client, o)
   o = o or {}
   M.close()
-  local started = vim.api.nvim_get_current_buf()
-  local function with(reply)
-    if stop_of(reply) then return say(stop_of(reply), vim.log.levels.WARN) end
-    show(client, reply, o)
-  end
-  if o.reply then return with(o.reply) end
-  ask_steps(client, o.sequence, o.root, function(reply)
-    if stop_of(reply) then return say(stop_of(reply), vim.log.levels.WARN) end
-    local wanted = (not o.root) and vim.api.nvim_get_current_buf() == started and root_of_buffer(reply.roots)
-    if wanted and wanted ~= reply.root then
-      return ask_steps(client, o.sequence, wanted, with)
-    end
-    with(reply)
+  if o.reply then return show(client, o.reply, o) end
+  first_root(o, function(root)
+    if not root then return end
+    ask_steps(client, o.sequence, root, function(reply)
+      if stop_of(reply) then return say(stop_of(reply), vim.log.levels.WARN) end
+      show(client, reply, o)
+    end)
   end)
 end
 
