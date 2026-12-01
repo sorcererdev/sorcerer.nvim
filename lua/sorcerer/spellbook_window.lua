@@ -233,12 +233,31 @@ local function matching(generators, query)
   end, generators)
 end
 
--- The list's lines under the search line: one generator each, `▸` on the selected one.
+-- How many generators the pane shows under its search line.
+local function shown_count(state)
+  return math.max(1, vim.api.nvim_win_get_height(state.wins.generators) - 1)
+end
+
+-- The index of the first generator shown, moved as little as it takes to keep the selected one in
+-- view. The cursor stays on the search line while you type, so the window itself cannot scroll to
+-- the selection: the list scrolls instead. Example: 30 matches, 10 shown, the 21st selected and the
+-- first shown at 1 → the first shown becomes 12, and 12–21 are drawn.
+local function first_shown(state)
+  local count = shown_count(state)
+  local first = math.min(state.first or 1, state.selected)
+  first = math.max(first, state.selected - count + 1)
+  return math.max(1, math.min(first, #state.matches - count + 1))
+end
+
+-- The list's lines under the search line: the generators from STATE.first that fit, `▸` on the
+-- selected one.
 local function list_lines(state)
   local lines = {}
   local id_width = 0
   for _, generator in ipairs(state.matches) do id_width = math.max(id_width, #generator.id) end
-  for i, generator in ipairs(state.matches) do
+  local last = math.min(#state.matches, state.first + shown_count(state) - 1)
+  for i = state.first, last do
+    local generator = state.matches[i]
     local id = generator.id .. string.rep(" ", id_width + 2 - #generator.id)
     table.insert(lines, (i == state.selected and "▸ " or "  ") .. id .. " " .. (generator.summary or ""))
   end
@@ -249,6 +268,7 @@ end
 draw_list = function(state)
   state.matches = matching(state.generators, state.query)
   state.selected = math.max(1, math.min(state.selected, #state.matches))
+  state.first = first_shown(state)
   local buf = state.bufs.generators
   if vim.api.nvim_buf_line_count(buf) == 1 and vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "" then
     vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "> " .. state.query })
@@ -275,7 +295,7 @@ end
 -- The generator Enter picks in the list: the one under the cursor, else the selected one.
 local function chosen(state)
   local row = vim.api.nvim_win_get_cursor(state.wins.generators)[1]
-  if vim.fn.mode():sub(1, 1) ~= "i" and row > 1 then return state.matches[row - 1] end
+  if vim.fn.mode():sub(1, 1) ~= "i" and row > 1 then return state.matches[state.first + row - 2] end
   return state.matches[state.selected]
 end
 
@@ -618,7 +638,9 @@ local function keep_cursor_on_text(state)
   if not e then return end
   local row, col = unpack(vim.api.nvim_win_get_cursor(state.wins.form))
   if row ~= e.row then return vim.cmd("stopinsert") end
-  local last = #e.prefix + #(e.last or "")
+  -- Neovim moves the cursor (CursorMovedI) before it reports the key's text (TextChangedI), so
+  -- `e.last` is one key behind here: the end of the text is read from the line itself.
+  local last = #e.prefix + #(typed(state) or e.last or "")
   if col < #e.prefix or col > last then
     vim.api.nvim_win_set_cursor(state.wins.form, { row, math.min(math.max(col, #e.prefix), last) })
   end
