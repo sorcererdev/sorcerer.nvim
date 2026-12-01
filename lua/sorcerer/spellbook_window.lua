@@ -371,6 +371,7 @@ end
 local function kind_of(state, at)
   local input = form.input(state.reply, at.input)
   if at.what == "add" then return "add", input end
+  if at.what == "pick" then return "pick", input end
   if at.what == "table" or at.what == "column" then return "name", input end
   if at.what == "judgement" then return "judgement", input end
   if at.what == "input" and input.control == "tables" then return "none", input end
@@ -696,6 +697,11 @@ local function pick_judgement(state, at, input)
   end)
 end
 
+-- Tick or untick the item of the picks INPUT at the stop AT.
+local function toggle_pick(state, at, input)
+  if form.toggle_pick(state.form, input, at.item) then edited(state) end
+end
+
 -- Enter, Space or `i` on the focused field (KEY says which): type a text value or cell, open a
 -- menu, toggle a checkbox (Space, Enter), add a row on the add line.
 local function act(state, key)
@@ -704,6 +710,7 @@ local function act(state, key)
   local kind, input, column = kind_of(state, at)
   if kind == "add" then return add_row(state, input) end
   if kind == "none" then return end
+  if kind == "pick" then return key ~= "i" and toggle_pick(state, at, input) end
   if kind == "judgement" then return pick_judgement(state, at, input) end
   if kind == "menu" or kind == "suggested" then return open_at(state, at) end
   if kind == "checkbox" then
@@ -770,7 +777,7 @@ local function tab(state, by)
 end
 
 -- the printable keys that keep their meaning; every other printable key does nothing
-local KEPT = { h = true, j = true, k = true, l = true, i = true, c = true, a = true, A = true, S = true, d = true, q = true, u = true, [":"] = true }
+local KEPT = { x = true, h = true, j = true, k = true, l = true, i = true, c = true, a = true, A = true, S = true, d = true, q = true, u = true, [":"] = true }
 
 -- defined below
 local when_shown, apply, full_review
@@ -792,6 +799,10 @@ form_keys = function(state)
   map("n", "i", function() act(state, "i") end)
   map("n", "<CR>", function() act(state, "<CR>") end)
   map("n", "<Space>", function() act(state, "<Space>") end)
+  map("n", "x", function()
+    local at = current_stop(state)
+    if at and at.what == "pick" then act(state, "<Space>") end
+  end)
   map("n", "a", function() a_key(state) end)
   map("n", "dd", function() remove_row(state) end)
   map("n", "u", function() undo_rename(state) end)
@@ -869,6 +880,7 @@ local FORM_KEYS = {
   text_cell = "i/Enter edit · c clear · " .. MOVE_IN_TABLE,
   menu_cell = "Enter/Space choose · " .. MOVE_IN_TABLE,
   suggested_cell = "Enter/Space/i pick · " .. MOVE_IN_TABLE,
+  pick = "Space/x/Enter tick or untick · Tab/j/k move",
   checkbox = "Space toggle · " .. MOVE_IN_TABLE,
   name = "i/Enter/c edit name · u put back the proposed name · Tab/j/k move",
   judgement = "Enter/Space choose · Tab/j/k move",

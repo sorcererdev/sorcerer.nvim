@@ -19,7 +19,7 @@
 -- last): `Name  Kind  Points to  Unique  Optional`. A cell whose `applies_when` does not match its
 -- row (Points to on a text field) is blank and skipped. The places the cursor can be are the
 -- form's stops, in the order Tab walks them: each plain input's value, each shown cell of each
--- row, the table's `+ add a field` line.
+-- row, the table's `+ add a field` line, each box of a picks input that is not made yet.
 local M = {}
 
 function M.new(given)
@@ -272,6 +272,7 @@ local function decoration(form, input)
   if value_of(form, input) == "" then add("(empty)", "Comment") end
   if input.control == "menu" then add("▾", "Comment") end
   if input.new then add("new · will be created", "DiagnosticInfo") end
+  if M.present(input.note) and input.note ~= "" and not form.given[input.name] then add(input.note, "Comment") end
   local uses = input.default_uses or {}
   if not form.given[input.name] and #uses > 0 then add("follows " .. table.concat(uses, ", "), "Comment") end
   return chunks
@@ -300,7 +301,7 @@ local function row_line(indent, columns, widths, row)
 end
 
 -- defined below, in reading order
-local draw_table, draw_tables, put, stop, draw_read
+local draw_table, draw_tables, put, stop, draw_read, draw_picks
 
 -- The lines of FORM over the server's REPLY, the tables of a tables input wrapped to WIDTH display
 -- columns (no wrapping when WIDTH is nil). Returns `{ lines, marks, places, stops }`:
@@ -327,6 +328,8 @@ function M.layout(form, reply, width)
       draw_table(drawn, form, input, label)
     elseif input.control == "tables" then
       draw_tables(drawn, form, input, label, width or math.huge)
+    elseif input.control == "picks" then
+      draw_picks(drawn, form, input, label)
     else
       local line = label .. shown_value(form, input)
       put(drawn, line, { input = input.name, what = "input" }, decoration(form, input))
@@ -384,6 +387,78 @@ draw_table = function(drawn, form, input, label)
   local add = indent .. "+ add a field (a)"
   put(drawn, add, { input = input.name, what = "add" })
   stop(drawn, { from = #indent, to = #add, input = input.name, what = "add" })
+end
+
+-- ---- a picks input ----
+--
+-- The reply's `items` are `{ name, label, state }`, `state` one of `new`, `left out` (unticked
+-- because the record says so) and `made` (its file is there already). The value is the comma list
+-- of the ticked names. A made item is drawn dimmed and is no stop; the others are stops, and a
+-- toggle rewrites the value from the boxes as they now are.
+
+-- a name with its case form and spaces taken away, as the server compares names
+-- Example: `Log_Set` and `log set` are both `logset`.
+local function same_name_key(name)
+  return (name:lower():gsub("[%s_%-]", ""))
+end
+
+-- True when the item NAME is ticked in the picks INPUT's text. An input never edited is ticked as
+-- the server's value says.
+local function is_ticked(form, input, name)
+  for _, ticked in ipairs(vim.split(value_of(form, input), ",", { plain = true })) do
+    if same_name_key(vim.trim(ticked)) == same_name_key(name) then return true end
+  end
+  return false
+end
+
+-- The items of the picks INPUT, each `{ name, label, state, ticked }`.
+function M.pick_items(form, input)
+  return vim.tbl_map(function(item)
+    return vim.tbl_extend("force", item, { ticked = item.state ~= "made" and is_ticked(form, input, item.name) })
+  end, input.items or {})
+end
+
+-- Tick the item INDEX of the picks INPUT if it is unticked, untick it if ticked. The value becomes
+-- the ticked names in the model's order. Nothing happens to a made item.
+-- Example: `add_entry` ticked, `log_set` not; toggling `log_set` gives `add_entry,log_set`.
+function M.toggle_pick(form, input, index)
+  local items = M.pick_items(form, input)
+  if not items[index] or items[index].state == "made" then return false end
+  items[index].ticked = not items[index].ticked
+  local names = {}
+  for _, item in ipairs(items) do
+    if item.ticked then table.insert(names, item.name) end
+  end
+  M.set(form, input.name, table.concat(names, ","))
+  return true
+end
+
+local PICK_STATE_GROUP = { new = "DiagnosticInfo", ["left out"] = "Comment", made = "Comment" }
+
+-- Draw the picks INPUT after LABEL: a line per item, `[x] log_set(entry, reps)  new`, the first
+-- on the label's line. A made item is dimmed and has no stop. The input's note (`from the record`)
+-- ends its first line.
+draw_picks = function(drawn, form, input, label)
+  local items = M.pick_items(form, input)
+  local indent = string.rep(" ", #label)
+  if #items == 0 then
+    return put(drawn, label .. "(nothing to pick)", { input = input.name, what = "read" })
+  end
+  for index, item in ipairs(items) do
+    local box = item.state == "made" and "[-]" or (item.ticked and "[x]" or "[ ]")
+    local lead = index == 1 and label or indent
+    local line = lead .. box .. " " .. item.label
+    local chunks = { { "  " .. item.state, PICK_STATE_GROUP[item.state] or "Comment" } }
+    if index == 1 and M.present(input.note) and input.note ~= "" and not form.given[input.name] then
+      table.insert(chunks, { "  " .. input.note, "Comment" })
+    end
+    put(drawn, line, { input = input.name, what = "pick", item = index }, chunks)
+    if item.state == "made" then
+      table.insert(drawn.marks, { row = #drawn.lines - 1, line_group = "Comment" })
+    else
+      stop(drawn, { from = #lead, to = #line, input = input.name, what = "pick", item = index })
+    end
+  end
 end
 
 -- ---- a tables input ----
