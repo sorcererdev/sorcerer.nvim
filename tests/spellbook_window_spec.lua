@@ -697,4 +697,358 @@ describe("sorcerer.spellbook_window", function()
     S.wait(function() return #asked.select == 1 end)
     assert.is_nil(pane("generators"))
   end)
+
+  -- ---- the tables control ----
+
+  -- one column of a table as the server describes it (`spellbook.form`, the tables input)
+  local function column(address, name, shown, o)
+    o = o or {}
+    return { address = address, name = name, shown = shown, nullable = o.nullable == true, role = o.role or "field",
+      target = o.target or "", status = "rule", note = "rule", proposed = name }
+  end
+
+  local WEIGHT = "Workout.entries.sets.weight"
+
+  -- the tables input of `persistence` for Workout. O: `renames` (address → name the person chose),
+  -- `picks` (the weight choice), `record`, `problem`, `value`.
+  local function tables_input(o)
+    o = o or {}
+    local function table_row(address, name, columns, judgements)
+      return { address = address, name = name, proposed = name, status = "rule", note = "rule", columns = columns, judgements = judgements or {} }
+    end
+    local picked = (o.picks or {})[WEIGHT]
+    local choice = picked or "inline"
+    local judgement = { address = WEIGHT, field = "weight", type = "Weight", choice = choice,
+      choices = { { value = "inline", label = "inline columns" }, { value = "table", label = "own table" } },
+      status = picked and "chosen" or "not reviewed",
+      note = picked and "chosen" or "default · not reviewed · alternative: own table" }
+    local rows = {
+      table_row("Workout", "workouts", {
+        column("Workout#id", "id", "TEXT", { role = "id" }),
+        column("Workout#owner", "owner_id", "TEXT", { role = "owner", target = "users" }),
+        column("Workout.performed_on", "performed_on", "TEXT"),
+        column("Workout.notes", "notes", "TEXT", { nullable = true }) }),
+      table_row("Workout.entries", "entries", {
+        column("Workout.entries#id", "id", "TEXT", { role = "id" }),
+        column("Workout.entries#parent", "workout_id", "TEXT", { role = "parent", target = "workouts" }),
+        column("Workout.entries#position", "position", "INTEGER", { role = "position" }),
+        column("Workout.entries.exercise", "exercise_id", "TEXT", { target = "exercises" }) }),
+      table_row("Workout.entries.sets", "sets", {
+        column("Workout.entries.sets#id", "id", "TEXT", { role = "id" }),
+        column("Workout.entries.sets#parent", "entry_id", "TEXT", { role = "parent", target = "entries" }),
+        column("Workout.entries.sets#position", "position", "INTEGER", { role = "position" }),
+        column("Workout.entries.sets.reps", "reps", "INTEGER"),
+        column(WEIGHT .. ".value", "weight_value", "REAL"),
+        column(WEIGHT .. ".unit", "weight_unit", "TEXT") }, { judgement }),
+    }
+    for _, t in ipairs(rows) do
+      for _, row in ipairs(vim.list_extend({ t }, t.columns)) do
+        local name = (o.renames or {})[row.address]
+        if name then row.name, row.status, row.note = name, "renamed", "renamed" end
+      end
+    end
+    local input = { name = "tables", label = "Tables", help = "The tables written for this aggregate.", control = "tables",
+      value = o.value or "", record = o.record or { path = ".sorcerer/spellbook/records/workouts.workout.toml", age = "current" },
+      tables = rows, problem = vim.NIL, default_uses = {}, optional = false }
+    if o.problem then input.problem, input.tables = o.problem, nil end
+    return input
+  end
+
+  -- the form of `persistence`
+  local function persistence_form(o)
+    local root = { name = "root", label = "Root", help = "The aggregate to persist.", control = "text", value = "Workout",
+      default_uses = {}, optional = false, problem = vim.NIL }
+    return { inputs = { root, tables_input(o) } }
+  end
+
+  local with_persistence = vim.list_extend(vim.deepcopy(generators), { generator("persistence", "Persistence", "Tables for an aggregate") })
+
+  -- start the window on `persistence`, its replies by the `given` the form is asked with
+  local function open_tables(cases, o, text)
+    start({ ["spellbook.generators"] = with_persistence, ["spellbook.form"] = persistence_form(o) },
+      cases and { ["spellbook_form_by_given.json"] = cases } or nil)
+    return open_form("persistence", text or "Tables")
+  end
+
+  -- put the form's cursor on the first line holding TEXT, at the first WORD in it
+  local function cursor_at(form, win, text, word)
+    vim.api.nvim_set_current_win(win)
+    local row, line = line_of(form, text)
+    vim.api.nvim_win_set_cursor(win, { row, line:find(word or text, 1, true) - 1 })
+    vim.api.nvim_exec_autocmds("CursorMoved", { buffer = form })
+  end
+
+  -- what the form's cursor is on in a tables input, as `what:address`
+  local function on()
+    local f = window.focused()
+    return f and (f.what .. ":" .. tostring(f.address)) or nil
+  end
+
+  -- the highlight group of the end-of-line text of line ROW (1-based) of BUF
+  local function note_group(buf, row)
+    for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, { row - 1, 0 }, { row - 1, -1 }, { details = true })) do
+      for _, chunk in ipairs(mark[4].virt_text or {}) do return chunk[2] end
+    end
+  end
+
+  it("tables_input_draws_tables_columns_and_notes", function()
+    local form = open_tables()
+    local function text() return table.concat(seen(form), "\n") end
+    assert.truthy(text():find("Tables%s+workouts%s+id TEXT"), text())
+    assert.truthy(text():find("owner_id TEXT → users", 1, true))
+    assert.truthy(text():find("notes TEXT optional", 1, true))
+    assert.truthy(text():find("entries%s+id TEXT"), text())
+    assert.truthy(text():find("workout_id TEXT → workouts", 1, true))
+    assert.truthy(text():find("sets%s+id TEXT"), text())
+    assert.truthy(text():find("weight_unit TEXT", 1, true))
+    -- the judgement: its field, its choice's label and a mark, then its note, dimmed and warned
+    local row, weight = line_of(form, "weight  ")
+    assert.truthy(weight:find("weight%s+inline columns ▾%s+default · not reviewed · alternative: own table"), weight)
+    assert.equals("DiagnosticWarn", note_group(form, row))
+    assert.truthy(text():find("record%s+workouts.workout.toml · current"))
+    -- the input's help is under the form while the cursor is on the root; the tables' is on a name
+    assert.truthy(line_of(form, "The aggregate to persist."))
+  end)
+
+  it("renaming_a_column_sends_the_pair", function()
+    local pair = "Workout.entries.sets.reps=repetitions"
+    local form, win = open_tables({ { given = { tables = pair }, reply = persistence_form({ renames = { ["Workout.entries.sets.reps"] = "repetitions" }, value = pair }) } })
+    cursor_at(form, win, "reps INTEGER", "reps")
+    feed("crepetitions<Esc>")
+    S.wait(function() return last_given().tables == pair end)
+    S.wait(function() return line_of(form, "repetitions INTEGER") ~= nil end)
+    -- a name takes no comma or equals sign
+    cursor_at(form, win, "repetitions INTEGER", "repetitions")
+    feed("cre,p=sx<Esc>")
+    S.wait(function() return last_given().tables == "Workout.entries.sets.reps=repsx" end)
+  end)
+
+  it("renaming_back_removes_the_pair", function()
+    local address = "Workout.entries.sets.reps"
+    local pair = address .. "=repetitions"
+    local renamed = persistence_form({ renames = { [address] = "repetitions" }, value = pair })
+    local form, win = open_tables({
+      { given = { tables = pair }, reply = renamed },
+      { given = { tables = "" }, reply = persistence_form() },
+    })
+    cursor_at(form, win, "reps INTEGER", "reps")
+    feed("crepetitions<Esc>")
+    S.wait(function() return line_of(form, "repetitions INTEGER") ~= nil end)
+    -- typing the proposed name again
+    cursor_at(form, win, "repetitions INTEGER", "repetitions")
+    feed("creps<Esc>")
+    S.wait(function() return last_given().tables == "" end)
+    S.wait(function() return line_of(form, "reps INTEGER") ~= nil and not line_of(form, "repetitions INTEGER") end)
+    -- and `u` on a renamed row does the same
+    cursor_at(form, win, "reps INTEGER", "reps")
+    feed("crepetitions<Esc>")
+    S.wait(function() return last_given().tables == pair and line_of(form, "repetitions INTEGER") ~= nil end)
+    cursor_at(form, win, "repetitions INTEGER", "repetitions")
+    S.press(form, "u")
+    S.wait(function() return line_of(form, "repetitions INTEGER") == nil and last_given().tables == "" end)
+    -- `u` on a row that was not renamed does nothing
+    local before = #S.logged(log, "spellbook.form")
+    cursor_at(form, win, "reps INTEGER", "reps")
+    S.press(form, "u")
+    vim.wait(100)
+    assert.same({}, vim.list_slice(S.logged(log, "spellbook.form"), before + 1))
+  end)
+
+  it("picking_a_judgement_sends_the_pair_even_for_the_default", function()
+    local pair = WEIGHT .. "=inline"
+    local form, win = open_tables({ { given = { tables = pair }, reply = persistence_form({ picks = { [WEIGHT] = "inline" }, value = pair }) } })
+    cursor_at(form, win, "weight  ", "weight")
+    local asked = S.pickers({ 1 }) -- inline columns, the default
+    S.press(form, "<CR>")
+    S.wait(function() return last_given().tables == pair end)
+    assert.same({ "inline columns", "own table" }, asked.select[1].shown)
+    S.wait(function() return line_of(form, "chosen") ~= nil end)
+    local row = line_of(form, "chosen")
+    assert.equals("DiagnosticHint", note_group(form, row))
+    assert.is_nil(line_of(form, "not reviewed"))
+  end)
+
+  it("tab_visits_names_and_judgements_only", function()
+    local form, win = open_tables()
+    vim.api.nvim_set_current_win(win)
+    assert.equals("input:nil", on())
+    local visited = {}
+    for _ = 1, 20 do
+      S.press(form, "<Tab>")
+      table.insert(visited, on())
+    end
+    local expected = {
+      "table:Workout", "column:Workout#id", "column:Workout#owner", "column:Workout.performed_on", "column:Workout.notes",
+      "table:Workout.entries", "column:Workout.entries#id", "column:Workout.entries#parent", "column:Workout.entries#position",
+      "column:Workout.entries.exercise", "table:Workout.entries.sets", "column:Workout.entries.sets#id",
+      "column:Workout.entries.sets#parent", "column:Workout.entries.sets#position", "column:Workout.entries.sets.reps",
+      "column:" .. WEIGHT .. ".value", "column:" .. WEIGHT .. ".unit", "judgement:" .. WEIGHT,
+    }
+    assert.same(expected, vim.list_slice(visited, 1, #expected))
+    -- past the last stop it wraps to the first
+    assert.equals("input:nil", visited[#expected + 1])
+  end)
+
+  it("stale_record_line_shows_why", function()
+    local why = "the model has a new field, notes"
+    local form = open_tables(nil, { record = { path = ".sorcerer/spellbook/records/workouts.workout.toml", age = "stale", why = why } })
+    local row, line = line_of(form, "record")
+    assert.truthy(line:find("workouts.workout.toml · stale · " .. why, 1, true), line)
+    local groups = {}
+    for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(form, -1, { row - 1, 0 }, { row - 1, -1 }, { details = true })) do
+      table.insert(groups, mark[4].line_hl_group)
+    end
+    assert.truthy(vim.tbl_contains(groups, "DiagnosticWarn"))
+  end)
+
+  it("tables_problem_hides_the_tables", function()
+    local problem = "Workout has a reference to users and there is no repository for users."
+    local form = open_tables(nil, { problem = problem })
+    local text = table.concat(seen(form), "\n")
+    assert.truthy(text:find("Tables", 1, true))
+    assert.falsy(text:find("workouts", 1, true))
+    assert.falsy(text:find("record", 1, true))
+    -- the problem is the form's, as for any input, and the plan is not asked for
+    S.wait(function() return line_of((pane("preview")), "no repository for users") ~= nil end)
+    assert.equals(0, #S.logged(log, "spellbook.plan"))
+  end)
+
+  it("narrow_window_wraps_columns", function()
+    vim.o.columns = 110
+    local form, win = open_tables(nil, nil, "Tables")
+    local width = vim.api.nvim_win_get_width(win) - 1
+    local lines = vim.api.nvim_buf_get_lines(form, 0, -1, false)
+    local first = line_of(form, "sets")
+    local last = line_of(form, "weight  ")
+    assert.truthy(first and last and last - first >= 3, "the sets columns wrap onto several lines")
+    for i = first, last do assert.is_true(vim.fn.strdisplaywidth(lines[i]) <= width, lines[i]) end
+    assert.falsy(lines[first]:find("weight_unit", 1, true))
+    assert.truthy(table.concat(lines, "\n", first, last):find("weight_unit TEXT", 1, true))
+    -- a continuation line starts under the first column, and its names are stops
+    vim.api.nvim_set_current_win(win)
+    cursor_at(form, win, "weight_unit TEXT", "weight_unit")
+    assert.equals("column:" .. WEIGHT .. ".unit", on())
+  end)
+
+  -- ---- the tables control against what the server really says ----
+  -- tests/fixtures/spellbook_tables/*.json are `spellbook.form` replies of the real server (sorcerer
+  -- persist-s3 603c843) for `persistence` over the sisyphus-like Workout model.
+
+  local function real(name)
+    return vim.json.decode(table.concat(vim.fn.readfile("tests/fixtures/spellbook_tables/" .. name .. ".json"), "\n"))
+  end
+
+  -- start the window on `persistence`, answering the form with the real reply named DEFAULT, and
+  -- with the one named by each `given` text of CASES (given text → fixture name)
+  local function open_real(default, cases)
+    local list = {}
+    for given, name in pairs(cases or {}) do table.insert(list, { given = { tables = given }, reply = real(name) }) end
+    start({ ["spellbook.generators"] = with_persistence, ["spellbook.form"] = real(default) },
+      #list > 0 and { ["spellbook_form_by_given.json"] = list } or nil)
+    return open_form("persistence", "Tables")
+  end
+
+  it("real_reply_is_drawn_with_the_servers_notes", function()
+    local form = open_real("plain")
+    local text = table.concat(seen(form), "\n")
+    assert.truthy(text:find("workouts%s+id ref · owner_id user → users"), text)
+    assert.truthy(text:find("notes text optional", 1, true))
+    local _, weight = line_of(form, "weight  ")
+    assert.truthy(weight:find("weight%s+inline columns ▾%s+default · not reviewed · alternative: own table"), weight)
+    assert.truthy(text:find("workouts.workout.toml", 1, true))
+  end)
+
+  it("a_rename_from_the_record_is_put_back_by_sending_the_proposed_name", function()
+    local reps = "Workout.entries.sets.reps"
+    local form, win = open_real("record_plain", { [reps .. "=reps"] = "record_put_back" })
+    -- the record's rename, then the record's pick, are drawn with the server's notes
+    assert.truthy(line_of(form, "repetitions int"))
+    assert.truthy(line_of(form, "from the record"))
+    cursor_at(form, win, "repetitions int", "repetitions")
+    assert.equals("column:" .. reps, on())
+    -- `u` sends the proposed name as a pair: dropping nothing would keep the record's rename
+    S.press(form, "u")
+    S.wait(function() return last_given().tables == reps .. "=reps" end)
+    S.wait(function() return line_of(form, "reps int") ~= nil and not line_of(form, "repetitions int") end)
+    -- typing the proposed name over the record's does the same
+    S.stop_all()
+    S.close_floats()
+    -- Neovim 0.10 raises when :edit reattaches a buffer whose client was stopped: start afresh
+    vim.cmd("silent! %bwipeout!")
+    form, win = open_real("record_plain", { [reps .. "=reps"] = "record_put_back" })
+    cursor_at(form, win, "repetitions int", "repetitions")
+    feed("creps<Esc>")
+    S.wait(function() return last_given().tables == reps .. "=reps" end)
+    -- and `u` on a row that has no pair and is not from the record does nothing
+    cursor_at(form, win, "id ref", "id")
+    local before = #S.logged(log, "spellbook.form")
+    S.press(form, "u")
+    vim.wait(100)
+    assert.same({}, vim.list_slice(S.logged(log, "spellbook.form"), before + 1))
+  end)
+
+  it("a_value_in_its_own_table_is_renamed_beside_its_choice", function()
+    local pick, own = WEIGHT .. "=table", WEIGHT .. "#table=set_weights"
+    local form, win = open_real("plain", {
+      [pick] = "pick_table", [pick .. "," .. own] = "pick_table_rename", [WEIGHT .. "=inline"] = "plain" })
+    cursor_at(form, win, "weight  ", "weight")
+    local asked = S.pickers({ 2 }) -- own table
+    S.press(form, "<CR>")
+    S.wait(function() return last_given().tables == pick end)
+    -- the inlined columns are gone and the table follows, named by the rule
+    S.wait(function() return line_of(form, "weights") ~= nil and not line_of(form, "weight_value") end)
+    assert.same({ "inline columns", "own table" }, asked.select[1].shown)
+    -- its name is its own stop, at `<field path>#table`; the choice's pair stays
+    cursor_at(form, win, "weights", "weights")
+    assert.equals("table:" .. WEIGHT .. "#table", on())
+    feed("cset_weights<Esc>")
+    S.wait(function() return last_given().tables == pick .. "," .. own end)
+    S.wait(function() return line_of(form, "set_weights") ~= nil end)
+    -- going back to inline columns drops the name of the table that is gone
+    cursor_at(form, win, "weight  ", "weight")
+    S.pickers({ 1 })
+    S.press(form, "<CR>")
+    S.wait(function() return last_given().tables == WEIGHT .. "=inline" end)
+  end)
+
+  -- ---- the next-step code action ----
+
+  -- the code action the server offers in an aggregate's file for a generator with a root input,
+  -- as the real server sends it
+  local function step_action()
+    return { { title = "Spellbook: Persistence for Workout", kind = "",
+      command = { title = "Spellbook: Persistence for Workout", command = "spellbook.open",
+        arguments = { "persistence", { root = "Workout" }, true } } } }
+  end
+
+  -- start on the aggregate's file, the server offering the step action there
+  local function start_on_aggregate()
+    start({ ["spellbook.generators"] = with_persistence, ["spellbook.form"] = persistence_form({ value = "" }) })
+    local file = root .. "/src/features/workouts/domain/workout.rs"
+    vim.fn.mkdir(vim.fs.dirname(file), "p")
+    vim.fn.writefile({ "pub struct Workout {}" }, file)
+    vim.fn.writefile({ vim.json.encode(step_action()) }, vim.env.FAKE_LSP_REPLIES .. "/textDocument_codeAction.json")
+    vim.cmd.edit(file)
+    S.wait(function() return vim.tbl_contains(vim.lsp.get_clients({ bufnr = 0 }), S.clients()[1]) end)
+  end
+
+  it("step_action_opens_the_window_with_the_root", function()
+    start_on_aggregate()
+    vim.lsp.buf.code_action({ apply = true })
+    S.wait(function() local buf = pane("form"); return buf and line_of(buf, "Tables") ~= nil end)
+    -- the form is the generator's, asked with the root as given; the server's own command is not sent
+    assert.equals("Workout", last_given().root)
+    assert.same({}, S.logged(log, "spellbook.open"))
+    assert.truthy(line_of((pane("form")), "workouts"))
+  end)
+
+  it("step_action_on_a_narrow_screen_asks_the_prompts_with_the_root_filled", function()
+    start_on_aggregate()
+    vim.o.columns = 100
+    vim.lsp.buf.code_action({ apply = true })
+    S.wait(function() return #S.logged(log, "spellbook.plan") == 1 end)
+    assert.is_nil(pane("form"))
+    assert.equals("persistence", S.logged(log, "spellbook.plan")[1][1])
+    assert.equals("Workout", S.logged(log, "spellbook.plan")[1][2].root)
+  end)
 end)

@@ -3,7 +3,7 @@
 -- Nothing here talks to a server or owns a window: spellbook_window.lua sends what this keeps and
 -- puts the lines in its buffer.
 --
--- A form being filled is `{ given, rows, unread }`:
+-- A form being filled is `{ given, rows, unread, proposed }`:
 -- - `given`: the inputs you edited, name → text. Only these are sent to `spellbook.form` as
 --   given, so an input you have not touched keeps following its default (a plural that follows
 --   the model) and one you typed over keeps your text.
@@ -12,6 +12,8 @@
 --   input's text.
 -- - `unread`: a list input's items the server did not read into rows, as typed, kept after the
 --   rows' text so a row edit does not drop them.
+-- - `proposed`: a tables input's names as the rules proposed them, address → name, kept from the
+--   replies so that typing a proposed name back is no rename.
 --
 -- A list input is a table. Its columns are the reply's `parts`, then its `flags` (`optional`
 -- last): `Name  Kind  Points to  Unique  Optional`. A cell whose `applies_when` does not match its
@@ -21,7 +23,7 @@
 local M = {}
 
 function M.new(given)
-  return { given = vim.deepcopy(given or {}), rows = {}, unread = {} }
+  return { given = vim.deepcopy(given or {}), rows = {}, unread = {}, proposed = {} }
 end
 
 -- The inputs of REPLY to plan with: every value that is not empty, the ones the server filled
@@ -298,9 +300,10 @@ local function row_line(indent, columns, widths, row)
 end
 
 -- defined below, in reading order
-local draw_table, put, stop, draw_read
+local draw_table, draw_tables, put, stop, draw_read
 
--- The lines of FORM over the server's REPLY. Returns `{ lines, marks, places, stops }`:
+-- The lines of FORM over the server's REPLY, the tables of a tables input wrapped to WIDTH display
+-- columns (no wrapping when WIDTH is nil). Returns `{ lines, marks, places, stops }`:
 -- - `marks`: the grey text after a line, `{ row = 0-based, chunks }`, and the problem mark on a
 --   row's first cell, `{ row, from, to, group }`;
 -- - `places[row]` (1-based): what a line is, `{ input, what = "input" | "header" | "item" |
@@ -314,7 +317,7 @@ local draw_table, put, stop, draw_read
 --             title    text             [x]     [ ]
 --             project  ref   projects           [ ]
 --             + add a field (a)
-function M.layout(form, reply)
+function M.layout(form, reply, width)
   local labels = 0
   for _, input in ipairs(reply.inputs or {}) do labels = math.max(labels, vim.fn.strdisplaywidth(label_of(input))) end
   local drawn = { lines = {}, marks = {}, places = {}, stops = {} }
@@ -322,6 +325,8 @@ function M.layout(form, reply)
     local label = pad(label_of(input), labels + 2)
     if input.control == "rows" then
       draw_table(drawn, form, input, label)
+    elseif input.control == "tables" then
+      draw_tables(drawn, form, input, label, width or math.huge)
     else
       local line = label .. shown_value(form, input)
       put(drawn, line, { input = input.name, what = "input" }, decoration(form, input))
@@ -381,6 +386,267 @@ draw_table = function(drawn, form, input, label)
   stop(drawn, { from = #indent, to = #add, input = input.name, what = "add" })
 end
 
+-- ---- a tables input ----
+--
+-- The reply's `tables` are `{ address, name, proposed, status, note, columns, judgements }`; a
+-- column is `{ address, name, proposed, shown, nullable, role, target, status, note }`, a judgement
+-- `{ address, field, type, choice, choices, status, note }`. `status` is `rule`, `not reviewed`,
+-- `chosen`, `renamed` or `from the record`. A value given its own table is a table row at
+-- `<field path>#table`, renamed apart from its judgement at `<field path>`. What you changed is the input's text, a comma list of
+-- `address=value` pairs (`Workout.entries=workout_entries`), kept in `form.given`.
+
+-- The pairs of the tables input's TEXT: `{ { address, value } … }`, in order; an item that is no
+-- pair is kept as `{ raw = item }` so a rewrite does not lose it.
+-- Example: `Workout.entries=steps,Workout.entries.sets.weight=table` → two pairs.
+local function table_pairs(text)
+  local found = {}
+  for _, item in ipairs(vim.split(text or "", ",", { plain = true })) do
+    item = vim.trim(item)
+    local address, value = item:match("^([^=]+)=(.*)$")
+    if address then
+      table.insert(found, { address = address, value = value })
+    elseif item ~= "" then
+      table.insert(found, { raw = item })
+    end
+  end
+  return found
+end
+
+-- The comma text of PAIRS.
+local function pairs_text(list)
+  return table.concat(vim.tbl_map(function(pair) return pair.raw or (pair.address .. "=" .. pair.value) end, list), ",")
+end
+
+-- The value you gave ADDRESS of the tables INPUT (`steps` for a rename, `table` for a pick), or nil.
+function M.table_value(form, input, address)
+  for _, pair in ipairs(table_pairs(value_of(form, input))) do
+    if pair.address == address then return pair.value end
+  end
+end
+
+-- Set ADDRESS of the tables INPUT to VALUE in its text: a pair already there is replaced, else
+-- the pair is added last; a nil VALUE removes it.
+-- Example: `a=1` and (`b`, `2`) → `a=1,b=2`; then (`a`, nil) → `b=2`.
+function M.set_table_change(form, input, address, value)
+  local list = table_pairs(value_of(form, input))
+  local kept, replaced = {}, false
+  for _, pair in ipairs(list) do
+    if pair.address ~= address then
+      table.insert(kept, pair)
+    elseif value ~= nil then
+      table.insert(kept, { address = address, value = value })
+      replaced = true
+    end
+  end
+  if value ~= nil and not replaced then table.insert(kept, { address = address, value = value }) end
+  M.set(form, input.name, pairs_text(kept))
+end
+
+-- The row (a table, a column or a judgement) of the tables INPUT at ADDRESS, and which it is
+-- (`table`, `column`, `judgement`); nil when none has the address.
+function M.table_row(input, address)
+  for _, table_row in ipairs(input.tables or {}) do
+    if table_row.address == address then return table_row, "table" end
+    for _, column in ipairs(table_row.columns or {}) do
+      if column.address == address then return column, "column" end
+    end
+    for _, judgement in ipairs(table_row.judgements or {}) do
+      if judgement.address == address then return judgement, "judgement" end
+    end
+  end
+end
+
+-- Remember the names the rules proposed in REPLY's tables: every table and column that is not
+-- renamed or from the record shows the proposed name. A name the reply gives as `proposed` is
+-- kept as it is.
+function M.note_proposed(form, reply)
+  for _, input in ipairs(reply.inputs or {}) do
+    for _, table_row in ipairs(input.control == "tables" and input.tables or {}) do
+      for _, row in ipairs(vim.list_extend({ table_row }, table_row.columns or {})) do
+        if M.present(row.proposed) then
+          form.proposed[row.address] = row.proposed
+        elseif row.status ~= "renamed" and row.status ~= "from the record" then
+          form.proposed[row.address] = row.name
+        end
+      end
+    end
+  end
+end
+
+-- The name the rules proposed for the table or column at ADDRESS of the tables INPUT, or nil
+-- when it was never seen unrenamed.
+function M.proposed_name(form, input, address)
+  local row = M.table_row(input, address)
+  return row and M.present(row.proposed) and row.proposed or form.proposed[address]
+end
+
+-- Set the name of the table or column at ADDRESS of the tables INPUT to TEXT: no pair when TEXT is
+-- the proposed name (a rename back), the pair otherwise. A row that is `from the record` is the
+-- exception: its rename is in the record, not in what you gave, so putting the proposed name back
+-- sends it as a pair (`Workout.entries.sets.reps=reps`) and the server shows the row as a rule.
+function M.rename(form, input, address, text)
+  local proposed = M.proposed_name(form, input, address)
+  local row = M.table_row(input, address)
+  local from_record = row and row.status == "from the record" and M.table_value(form, input, address) == nil
+  M.set_table_change(form, input, address, (text ~= proposed or from_record) and text or nil)
+end
+
+-- Put the proposed name back on the table or column at ADDRESS of the tables INPUT, as `u` does:
+-- drop the pair you gave, or for a row `from the record` send the proposed name as a pair. Returns
+-- false when there is nothing to put back.
+function M.undo_rename(form, input, address)
+  local row = M.table_row(input, address)
+  if not row then return false end
+  if M.table_value(form, input, address) ~= nil then
+    M.set_table_change(form, input, address, nil)
+    return true
+  end
+  local proposed = M.proposed_name(form, input, address)
+  if row.status == "from the record" and proposed then
+    M.set_table_change(form, input, address, proposed)
+    return true
+  end
+  return false
+end
+
+-- The words after ROW in its line: its `note`, else its status when it is not a plain rule.
+local function note_of(row)
+  if M.present(row.note) and row.note ~= "" then return row.note end
+  if M.present(row.status) and row.status ~= "rule" then return row.status end
+end
+
+-- the highlight of a status's note: `not reviewed` warns, a choice or a rename is a hint
+local STATUS_GROUP = { ["not reviewed"] = "DiagnosticWarn", renamed = "DiagnosticHint", chosen = "DiagnosticHint" }
+
+local function status_group(row)
+  return STATUS_GROUP[row.status] or "Comment"
+end
+
+-- the name of the table or column ROW as drawn: the one you gave it, else (renamed in the last
+-- reply and since put back) the proposed one, else the reply's
+local function name_shown(form, input, row)
+  local given = M.table_value(form, input, row.address)
+  if given and given ~= "" then return given end
+  if row.status == "renamed" and form.proposed[row.address] then return form.proposed[row.address] end
+  return row.name
+end
+
+-- COLUMN as drawn after its name: its kind, `optional` when it may be empty, `→ table` for a reference.
+-- Example: `owner_id TEXT → users`, `notes TEXT optional`.
+local function column_text(name, column)
+  return name .. " " .. column.shown .. (column.nullable and " optional" or "")
+    .. ((M.present(column.target) and column.target ~= "") and (" → " .. column.target) or "")
+end
+
+local COLUMN_SEPARATOR = " · "
+
+-- The cells of the columns of TABLE_ROW: `{ text, name, column }` each.
+local function column_cells(form, input, table_row)
+  return vim.tbl_map(function(column)
+    local name = name_shown(form, input, column)
+    return { text = column_text(name, column), name = name, column = column }
+  end, table_row.columns or {})
+end
+
+-- Add the lines of one table to DRAWN: PREFIX (the label and the table's name) then as many
+-- columns as fit in WIDTH, the rest on lines under, INDENT wide. Each name is a stop; the table's
+-- own status note follows its first line.
+local function draw_table_row(drawn, form, input, table_row, o)
+  local name = name_shown(form, input, table_row)
+  local line, placed, first = o.prefix, {}, true
+  local function emit()
+    local note = note_of(table_row)
+    local chunks = (first and note) and { { "  " .. note, status_group(table_row) } } or nil
+    put(drawn, line, { input = input.name, what = "tables" }, chunks)
+    if first then
+      stop(drawn, { from = #o.lead, to = #o.lead + #name, input = input.name, what = "table", address = table_row.address, name = name })
+    end
+    for _, cell in ipairs(placed) do
+      stop(drawn, { from = cell.from, to = cell.from + #cell.name, input = input.name, what = "column", address = cell.column.address, name = cell.name })
+      if cell.column.status ~= "rule" and STATUS_GROUP[cell.column.status] then
+        table.insert(drawn.marks, { row = #drawn.lines - 1, from = cell.from, to = cell.from + #cell.name, group = STATUS_GROUP[cell.column.status] })
+      end
+    end
+    first, placed = false, {}
+  end
+  for _, cell in ipairs(column_cells(form, input, table_row)) do
+    local separator = #placed == 0 and "" or COLUMN_SEPARATOR
+    if #placed > 0 and vim.fn.strdisplaywidth(line .. separator .. cell.text) > o.width then
+      emit()
+      line, separator = o.indent, ""
+    end
+    cell.from = #line + #separator
+    table.insert(placed, cell)
+    line = line .. separator .. cell.text
+  end
+  emit()
+end
+
+-- The label of JUDGEMENT's current choice: the pick you made, else the reply's.
+local function choice_label(form, input, judgement)
+  local value = M.table_value(form, input, judgement.address) or judgement.choice
+  for _, choice in ipairs(judgement.choices or {}) do
+    if choice.value == value then return M.present(choice.label) and choice.label or choice.value end
+  end
+  return value
+end
+
+-- Add one line per judgement of TABLE_ROW under its columns: `weight  inline columns ▾` then its
+-- note, one stop each.
+local function draw_judgements(drawn, form, input, table_row, indent)
+  local fields = 0
+  for _, judgement in ipairs(table_row.judgements or {}) do fields = math.max(fields, vim.fn.strdisplaywidth(judgement.field)) end
+  for _, judgement in ipairs(table_row.judgements or {}) do
+    local line = indent .. pad(judgement.field, fields + #GAP) .. choice_label(form, input, judgement) .. " ▾"
+    local note = note_of(judgement)
+    put(drawn, line, { input = input.name, what = "tables" }, note and { { "  " .. note, status_group(judgement) } } or nil)
+    stop(drawn, { from = #indent, to = #line, input = input.name, what = "judgement", address = judgement.address, name = judgement.field })
+  end
+end
+
+-- the highlight of the record line by the record's age
+local RECORD_GROUP = { stale = "DiagnosticWarn", broken = "DiagnosticError" }
+
+-- The record line of the tables INPUT: `record  workouts.workout.toml · current`, or its `why`
+-- when it is stale or broken. Nothing when the reply has no record.
+local function draw_record(drawn, input, lead, names)
+  local record = input.record
+  if not M.present(record) then return end
+  local file = M.present(record.path) and vim.fs.basename(record.path) or ""
+  local parts = { file ~= "" and file or "no record yet" }
+  if record.age ~= "none" then table.insert(parts, record.age) end
+  if M.present(record.why) then table.insert(parts, record.why) end
+  put(drawn, lead .. pad("record", names) .. GAP .. table.concat(parts, " · "), { input = input.name, what = "record" })
+  table.insert(drawn.marks, { row = #drawn.lines - 1, line_group = RECORD_GROUP[record.age] or "Comment" })
+end
+
+-- Draw the tables INPUT after LABEL, wrapped to WIDTH; a problem takes its place, as for any input.
+-- Example, with width 90:
+--   Tables    workouts  id TEXT · owner_id TEXT → users · performed_on TEXT · notes TEXT NULL
+--             sets      id TEXT · entry_id TEXT → entries · position INTEGER · reps INTEGER
+--                       weight_value REAL · weight_unit TEXT
+--                       weight  inline columns ▾  default · not reviewed · alternative: own table
+--             record    workouts.workout.toml · current
+draw_tables = function(drawn, form, input, label, width)
+  if M.present(input.problem) or not input.tables then
+    put(drawn, label, { input = input.name, what = "input" })
+    return stop(drawn, { from = #label, to = #label + 1, input = input.name, what = "input", value_col = #label })
+  end
+  local names = vim.fn.strdisplaywidth("record")
+  for _, table_row in ipairs(input.tables) do
+    names = math.max(names, vim.fn.strdisplaywidth(name_shown(form, input, table_row)))
+  end
+  local blank = string.rep(" ", vim.fn.strdisplaywidth(label))
+  for index, table_row in ipairs(input.tables) do
+    local lead = index == 1 and label or blank
+    local prefix = lead .. pad(name_shown(form, input, table_row), names) .. GAP
+    local indent = string.rep(" ", vim.fn.strdisplaywidth(prefix))
+    draw_table_row(drawn, form, input, table_row, { lead = lead, prefix = prefix, indent = indent, width = width })
+    draw_judgements(drawn, form, input, table_row, indent)
+  end
+  draw_record(drawn, input, blank, names)
+end
+
 -- ---- moving between stops ----
 
 -- The stop of LAYOUT that FOCUS names (`{ input, what, item, column }`), else the nearest one: the
@@ -393,7 +659,10 @@ function M.stop_of(layout, focus)
       if match(s) then return s end
     end
   end
-  return find(function(s) return s.input == focus.input and s.what == focus.what and s.item == focus.item and s.column == focus.column end)
+  return find(function(s)
+    return s.input == focus.input and s.what == focus.what and s.item == focus.item and s.column == focus.column
+      and s.address == focus.address
+  end)
     or find(function(s) return s.input == focus.input and s.what == focus.what and s.item == focus.item end)
     or find(function(s) return s.input == focus.input end)
     or stops[1]
@@ -451,9 +720,10 @@ function M.stop_at(layout, row, col)
   return layout.stops[#layout.stops]
 end
 
--- What a stop names, kept across redraws: `{ input, what, item, column }`.
+-- What a stop names, kept across redraws: `{ input, what, item, column, address }` (`address` for a
+-- stop of a tables input).
 function M.focus_of(at)
-  return at and { input = at.input, what = at.what, item = at.item, column = at.column }
+  return at and { input = at.input, what = at.what, item = at.item, column = at.column, address = at.address }
 end
 
 -- The column named NAME of the list INPUT.
@@ -496,7 +766,7 @@ end
 
 -- The lines under the form for the stop AT, wrapped to WIDTH, and whether they are a problem:
 -- `Problem: <sentence>` for the focused row's problem, else the input's problem, else the help of
--- the focused cell or input.
+-- the focused cell or input; on a tables row, its address and note come first.
 function M.help_lines(form, reply, at, width)
   local input = at and M.input(reply, at.input)
   if not input then return {}, false end
@@ -505,7 +775,10 @@ function M.help_lines(form, reply, at, width)
   if problem then return wrapped("Problem: " .. problem, width), true end
   local column = at.column and M.column(input, at.column)
   local help = (column and M.present(column.help) and column.help) or (M.present(input.help) and input.help) or ""
-  return wrapped(help, width), false
+  local row = at.address and M.table_row(input, at.address)
+  local lines = wrapped(help, width)
+  if row then lines = vim.list_extend(wrapped(at.address .. (note_of(row) and (" · " .. note_of(row)) or ""), width), lines) end
+  return lines, false
 end
 
 -- ---- editing, with Neovim's pickers ----
@@ -549,6 +822,22 @@ function M.choose_part(form, input, index, part, done)
   vim.ui.select(part.choices or {}, { prompt = part.label or part.name, format_item = choice_text }, function(choice)
     if choice == nil then return end
     M.set_part(form, input, index, part.name, choice_value(choice))
+    done()
+  end)
+end
+
+-- Pick the choice of the judgement at ADDRESS of the tables INPUT with `vim.ui.select`, the
+-- labels shown. The pick is kept even when it is the default, which marks the row reviewed.
+-- DONE() after a choice; a cancel changes nothing.
+function M.choose_judgement(form, input, address, done)
+  local judgement = M.table_row(input, address)
+  if not judgement then return end
+  vim.ui.select(judgement.choices or {}, { prompt = judgement.field, format_item = choice_text }, function(choice)
+    if choice == nil then return end
+    local value = choice_value(choice)
+    -- the name given to the value's own table only means something while the choice is `table`
+    if value ~= "table" then M.set_table_change(form, input, address .. "#table", nil) end
+    M.set_table_change(form, input, address, value)
     done()
   end)
 end
