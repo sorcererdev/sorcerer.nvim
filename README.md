@@ -114,7 +114,7 @@ product's name.
 | `<leader>ma` | do this: lackey's offer on the line (whatever its price); with no offer there, it says so | lackey |
 | `<leader>mf` | fix this: the line's spellbook fix, else the line's preferred quick fix (any server's) | any |
 | `<leader>mg` | generate…: `:Spellbook new`, a generator's files | spellbook |
-| `<leader>mn` | next step: conjure writes one change here (normal and visual) | conjure |
+| `<leader>mn` | conjure (do the next step): conjure writes one change here (normal and visual) | conjure |
 | `<leader>mu` | undo the last change, whichever tool made it, and say which | conjure, lackey, spellbook |
 | `<leader>mw` | why is this flagged? scry's explanation of the finding on the line | scry |
 | `<leader>mq` | stop the running task | lackey |
@@ -125,10 +125,10 @@ product's name.
 | `<leader>msl` | list findings: scry's findings in the open files, in the quickfix list | scry |
 | `<leader>msc` | show the code the finding cites (**scry: Show code**) | scry |
 | **conjure** | | |
-| `<leader>mcn` | next step (**Conjure here**, normal and visual) | conjure |
+| `<leader>mcn` | conjure (do the next step) (**Conjure here**, normal and visual) | conjure |
 | `<leader>mct` | try the change again with more effort (**conjure: Try harder**) | conjure |
-| `<leader>mcu` | undo the change on this line (**conjure: Undo**) | conjure |
-| `<leader>mcw` | why this step (**conjure: Show why**) | conjure |
+| `<leader>mcu` | undo conjure's change on this line (**conjure: Undo**) | conjure |
+| `<leader>mcw` | why conjure made this change (**conjure: Show why**) | conjure |
 | **spellbook** | | |
 | `<leader>mbg` | generate… (`:Spellbook new`) | spellbook |
 | `<leader>mbf` | fix: the first spellbook fix on the line | spellbook |
