@@ -407,14 +407,18 @@ describe("sorcerer.spellbook_window", function()
   -- as `c`), as a person types: Neovim draws and runs its autocommands between keys, and each key
   -- waits for the form's reply to the one before (at most 150ms, for a cell that asks nothing).
   -- Insert mode stays on between keys: they are fed from a timer while `feedkeys` with `x!` holds
-  -- Neovim in insert mode until the last key, `<Esc>`, ends it.
-  local function type_slowly(start_key, keys)
+  -- Neovim in insert mode until the last key, `<Esc>`, ends it. WATCH, when given, is called on
+  -- every tick after the first key, while still typing: before a reply comes and after it.
+  local function type_slowly(start_key, keys, watch)
     local left = vim.split(keys, "")
     local asked, waited, since_reply = #S.logged(log, "spellbook.form"), 0, nil
     local function feed_key(key) vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(key, true, false, true), "t", false) end
     local timer = vim.uv.new_timer()
     timer:start(10, 10, vim.schedule_wrap(function()
+      -- a tick already queued when the last one stopped the timer
+      if timer:is_closing() then return end
       waited = waited + 1
+      if watch and #left < #keys then watch() end
       if not since_reply and #S.logged(log, "spellbook.form") > asked then since_reply = waited end
       -- a few ticks after the reply, so it has been drawn
       if not ((since_reply and waited - since_reply >= 5) or waited >= 15) then return end
@@ -435,6 +439,49 @@ describe("sorcerer.spellbook_window", function()
     local _, model = line_of(form, "Model")
     assert.truthy(model:find("Model%s+workout"), model)
     S.wait(function() return last_given().model == "workout" end)
+  end)
+
+  -- the same typing with the replies coming between keys, and with none coming before the end
+  for when, debounce in pairs({ ["as its replies come"] = 20, ["while its reply is pending"] = 60000 }) do
+    it("a value typed into an empty input is not called missing " .. when, function()
+      window.debounce_ms = debounce
+      local missing = "Model is missing"
+      local function reply(model) return shape_form({ model = { value = model, problem = model == "" and missing or vim.NIL } }) end
+      local cases = {}
+      for _, text in ipairs({ "w", "wo", "wor", "work", "worko", "workou", "workout" }) do table.insert(cases, { given = { model = text }, reply = reply(text) }) end
+      start({ ["spellbook.form"] = reply("") }, { ["spellbook_form_by_given.json"] = cases })
+      local form, win = open_form("shape", "Model")
+      cursor_on(form, win, "Model")
+      S.wait(function() return line_of(form, "Problem: " .. missing) ~= nil end)
+      -- from the first key on the line to the end of the typing, with a reply pending or drawn
+      local seen_missing, ticks_typed = {}, 0
+      type_slowly("c", "workout", function()
+        if not select(2, line_of(form, "Model")):find("Model%s+%S") then return end
+        ticks_typed = ticks_typed + 1
+        local _, line = line_of(form, "Problem:")
+        if line then table.insert(seen_missing, line) end
+      end)
+      S.wait(function() return window.editing() == nil end)
+      assert.is_true(ticks_typed > 0)
+      assert.same({}, seen_missing)
+      assert.is_nil(line_of(form, "Problem:"))
+    end)
+  end
+
+  it("a problem of the value being typed shows under the form once its reply comes, still typing", function()
+    local bad = '"workout" is taken'
+    local function reply(model, problem) return shape_form({ model = { value = model, problem = problem or vim.NIL } }) end
+    local cases = {}
+    for _, text in ipairs({ "w", "wo", "wor", "work", "worko", "workou" }) do table.insert(cases, { given = { model = text }, reply = reply(text) }) end
+    table.insert(cases, { given = { model = "workout" }, reply = reply("workout", bad) })
+    start({ ["spellbook.form"] = reply("") }, { ["spellbook_form_by_given.json"] = cases })
+    local form, win = open_form("shape", "Model")
+    cursor_on(form, win, "Model")
+    local seen_while_typing = false
+    type_slowly("c", "workout", function()
+      if window.editing() and line_of(form, "Problem: " .. bad) then seen_while_typing = true end
+    end)
+    assert.is_true(seen_while_typing)
   end)
 
   it("typing a row's cell one key at a time keeps the cursor after what you typed", function()

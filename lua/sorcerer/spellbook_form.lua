@@ -848,11 +848,14 @@ end
 -- The lines under the form for the stop AT, wrapped to WIDTH, and whether they are a problem:
 -- `Problem: <sentence>` for the focused row's problem, else the input's problem, else the help of
 -- the focused cell or input; on a tables row, its address and note come first.
-function M.help_lines(form, reply, at, width)
+-- TYPED_SINCE_REPLY names the inputs you typed into after REPLY was made: their problems are of
+-- an older value, so their help is shown until the next reply. Example: Root was empty, the
+-- reply said "Root is missing", you type `Workout`: the line shows Root's help, not that.
+function M.help_lines(form, reply, at, width, typed_since_reply)
   local input = at and M.input(reply, at.input)
   if not input then return {}, false end
-  local problem = (at.what == "item" and M.row_problem(form, input, at.item)) or (M.present(input.problem) and input.problem)
-    or (M.present(input.not_read) and input.not_read) or nil
+  local problem = (at.what == "item" and M.row_problem(form, input, at.item))
+    or (not (typed_since_reply or {})[input.name] and M.input_problem(input)) or nil
   if problem then return wrapped("Problem: " .. problem, width), true end
   local column = at.column and M.column(input, at.column)
   local help = (column and M.present(column.help) and column.help) or (M.present(input.help) and input.help) or ""
@@ -860,6 +863,11 @@ function M.help_lines(form, reply, at, width)
   local lines = wrapped(help, width)
   if row then lines = vim.list_extend(wrapped(at.address .. (note_of(row) and (" · " .. note_of(row)) or ""), width), lines) end
   return lines, false
+end
+
+-- The problem of INPUT itself, or of the root it names when that was not read; nil when none.
+function M.input_problem(input)
+  return (M.present(input.problem) and input.problem) or (M.present(input.not_read) and input.not_read) or nil
 end
 
 -- ---- editing, with Neovim's pickers ----

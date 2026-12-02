@@ -49,6 +49,8 @@ local recent = require("sorcerer.spellbook_recent")
 M.debounce_ms = 250
 
 local ns = vim.api.nvim_create_namespace("sorcerer_spellbook_window")
+-- the highlight of the help or problem line under the form, apart from the form's own marks
+local help_ns = vim.api.nvim_create_namespace("sorcerer_spellbook_window_help")
 
 -- the window open now, or nil: only one at a time
 local current = nil
@@ -341,6 +343,7 @@ pick = function(state, generator, given)
   state.generator = generator
   state.form = form.new(given)
   state.reply, state.plan, state.stop, state.focus, state.editing = nil, nil, nil, nil, nil
+  state.typed_since_reply = {}
   for i, g in ipairs(state.matches) do
     if g == generator then state.selected = i end
   end
@@ -423,7 +426,8 @@ draw_form = function(state)
   if editing then
     vim.api.nvim_buf_set_lines(buf, 0, editing.row - 1, false, vim.list_slice(layout.lines, 1, editing.row - 1))
     vim.api.nvim_buf_set_lines(buf, editing.row, #layout.lines, false, vim.list_slice(layout.lines, editing.row + 1))
-    return draw_marks(buf, layout, editing.row - 1)
+    draw_marks(buf, layout, editing.row - 1)
+    return draw_help(state, editing.at)
   end
   put_lines(buf, 0, layout.lines)
   draw_marks(buf, layout)
@@ -453,14 +457,18 @@ draw_focus = function(state, at)
   if vim.api.nvim_get_current_win() == win then show_keys(state, form_keys_text(state, at)) end
 end
 
--- The help of the stop AT under the form after an empty line, or `Problem: <sentence>`.
+-- The help of the stop AT under the form after an empty line, or `Problem: <sentence>`. The lines
+-- are written only when they differ: while you type, a write would count as a key's change
+-- (TextChangedI) and ask the form again.
 draw_help = function(state, at)
+  local buf, first = state.bufs.form, #state.layout.lines
   local width = vim.api.nvim_win_get_width(state.wins.form) - 1
-  local help, is_problem = form.help_lines(state.form, state.reply, at, width)
-  put_lines(state.bufs.form, #state.layout.lines, vim.list_extend({ "" }, help))
+  local help, is_problem = form.help_lines(state.form, state.reply, at, width, state.typed_since_reply)
+  local lines = vim.list_extend({ "" }, help)
+  if not vim.deep_equal(vim.api.nvim_buf_get_lines(buf, first, -1, false), lines) then put_lines(buf, first, lines) end
+  vim.api.nvim_buf_clear_namespace(buf, help_ns, 0, -1)
   for i = 1, #help do
-    vim.api.nvim_buf_set_extmark(state.bufs.form, ns, #state.layout.lines + i, 0,
-      { line_hl_group = is_problem and "DiagnosticWarn" or "Comment" })
+    vim.api.nvim_buf_set_extmark(buf, help_ns, first + i, 0, { line_hl_group = is_problem and "DiagnosticWarn" or "Comment" })
   end
 end
 
@@ -506,7 +514,9 @@ end
 
 -- Keep a plain input's typed value as you type it, so a default that reads it follows at once.
 -- Typing back the text it had before you started is no edit: an input that was following its
--- default keeps following it.
+-- default keeps following it. Until the form's reply to it comes, the input's problem is of the
+-- value before ("Root is missing" for a Root you are typing), so the line under the form shows
+-- its help instead.
 local function keep_typed(state, e, text)
   if e.what ~= "input" then return end
   if text == e.before and not e.was_given then
@@ -514,7 +524,9 @@ local function keep_typed(state, e, text)
   else
     form.set(state.form, e.input, text)
   end
+  if text ~= (form.input(state.reply, e.input) or {}).value then state.typed_since_reply[e.input] = true end
   changed(state)
+  if state.editing then draw_help(state, e.at) end
 end
 
 -- After each key you type: the line tidied (its column padding, a lost prefix put back) and a
@@ -954,7 +966,7 @@ refresh = function(state)
   spellbook.command(state.client, "spellbook.form", { id, as_object(state.form.given), state.here }, function(reply)
     if not still(state, asked) then return end
     if reply.stop then return show(state, asked, nil, reply.stop) end
-    state.reply = reply
+    state.reply, state.typed_since_reply = reply, {}
     form.note_proposed(state.form, reply)
     draw_form(state)
     local problem = form.problem(reply)
