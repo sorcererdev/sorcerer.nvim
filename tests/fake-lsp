@@ -21,6 +21,8 @@
 # it serves spellbook.form. A spellbook.form is answered from
 # $FAKE_LSP_REPLIES/spellbook_form_by_given.json when it exists: a list of {"given": {...},
 # "reply": {...}}, the first whose given equals the command's inputs; else as any command.
+# A spellbook.status is answered from spellbook_status_by_root.json / spellbook_status_by_file.json
+# (see status_case), else from workspace_executeCommand_spellbook.status.json.
 # A spellbook.model is answered from workspace_executeCommand_spellbook.model_<first argument>.json
 # first (the name or path with "/" written "__": Workout, src__features__workouts__domain__workout.rs),
 # else from workspace_executeCommand_spellbook.model.json. The code actions of a file are
@@ -64,6 +66,21 @@ def canned(name):
     return json.load(open(path)) if os.path.exists(path) else None
 
 
+def status_case(arguments):
+    # spellbook.status [root, file]: spellbook_status_by_root.json ({"Routine": reply, ...}) answers
+    # a named root; else spellbook_status_by_file.json ({"b.py": reply, ...}) answers the file by
+    # its base name; else the plain workspace_executeCommand_spellbook.status.json
+    root = arguments[0] if len(arguments) > 0 else None
+    path = arguments[1] if len(arguments) > 1 else None
+    by_root = canned("spellbook_status_by_root.json") or {}
+    if isinstance(root, str) and root in by_root:
+        return by_root[root]
+    by_file = canned("spellbook_status_by_file.json") or {}
+    if root is None and isinstance(path, str) and os.path.basename(path) in by_file:
+        return by_file[os.path.basename(path)]
+    return None
+
+
 def reply_for(method, params):
     # an executeCommand is answered from workspace_executeCommand_<command>.json, first from
     # ..._<command>_<last argument>.json when the last argument is text (spellbook.choices
@@ -74,6 +91,10 @@ def reply_for(method, params):
             for case in canned("spellbook_form_by_given.json") or []:
                 if (case["given"] or {}) == given:
                     return case["reply"]
+        if params["command"] == "spellbook.status":
+            asked = status_case(params.get("arguments") or [])
+            if asked is not None:
+                return asked
         base = "workspace_executeCommand_" + params["command"]
         if params["command"] == "spellbook.model":
             asked = (params.get("arguments") or [None])[0]

@@ -113,7 +113,7 @@ local function say(text, level)
 end
 
 -- The spellbook client of the current buffer's project, or nil.
-local function client_here()
+function M.client_here()
   local buf = vim.api.nvim_get_current_buf()
   local here = vim.lsp.get_clients({ name = "spellbook", bufnr = buf })[1]
   if here then return here end
@@ -215,6 +215,30 @@ local function session_keys()
   return vim.tbl_extend("force", { next = "<Tab>", prev = "<S-Tab>" }, opts.hole_keys or {})
 end
 
+-- The UTF-16 column of byte BYTE in LINE.
+local function utf16_column(line, byte)
+  if vim.fn.has("nvim-0.11") == 1 then return vim.str_utfindex(line, "utf-16", byte, false) end
+  local _, utf16 = vim.str_utfindex(line, byte)
+  return utf16
+end
+
+-- The stop (`{ name, kind, instruction, range }`) of the status's HOLE in BUF: from its column to
+-- the end of the spellbook mark that starts there, else to the end of the line.
+local function hole_stop(buf, hole)
+  local row, column = hole.line - 1, hole.column - 1
+  local stop_at = { line = row, character = 100000 }
+  for _, mark in ipairs(vim.diagnostic.get(buf, { lnum = row })) do
+    if mark.source == "spellbook" and mark.col == column and mark.end_lnum and mark.end_col and mark.end_col > mark.col then
+      local line = vim.api.nvim_buf_get_lines(buf, mark.end_lnum, mark.end_lnum + 1, false)[1] or ""
+      stop_at = { line = mark.end_lnum, character = utf16_column(line, mark.end_col) }
+    end
+  end
+  return {
+    name = hole.name, kind = hole.kind, instruction = hole.kind,
+    range = { start = { line = row, character = column }, ["end"] = stop_at },
+  }
+end
+
 -- Start the hole session on the first hole's file ABS (shown by now) over REPLY's stops in that
 -- file; the holes of other files are counted for the end line. The stops are the holes this
 -- apply wrote (the server leaves out older ones). False when there is none to run: no stops (an
@@ -262,8 +286,9 @@ end
 -- of snippet placeholders (spellbook_holes.lua; the session's hole message follows the end line)
 -- or else the holes counted on the end line, and conjure on the first hole when asked. The
 -- server asks the editor to show the file; when it has not within the wait, do it.
--- FIXED ({ rule, file }) is set after a fix: the end line then says what it changed.
-local function finish(client, reply, fixed)
+-- FIXED ({ rule, file }) is set after a fix: the end line then says what it changed. FROM_STATUS
+-- is true for an apply started in the status buffer: only the end line, nothing opened, no session.
+local function finish(client, reply, fixed, from_status)
   local first = reply.first
   local conjure = conjure_for(client)
   local function end_text()
@@ -286,7 +311,7 @@ local function finish(client, reply, fixed)
       }, function() end)
     end
   end
-  if not first then return end_line() end
+  if not first or from_status then return end_line() end
   local abs = vim.fs.normalize(vim.fs.joinpath(client.config.root_dir, first.file))
   local waited, timer = 0, assert(vim.uv.new_timer())
   timer:start(0, 50, vim.schedule_wrap(function()
@@ -396,13 +421,20 @@ local function save_landed(root, reply, unsaved)
   return left
 end
 
+-- The first file an apply wrote, from the project root, or nil: what a new root is looked up by.
+local function first_written(reply)
+  local first = (reply.written or {})[1]
+  if type(first) == "table" then return first.path end
+  return first
+end
+
 -- Apply PLAN. A plan with changed files open in the editor makes the server send
 -- `workspace/applyEdit` before it answers; Neovim's own handler for it lands the edit (one undo
 -- step per buffer, the buffers left modified), so nothing here waits on it or replaces it. After
 -- a generation (no FIXED) the buffers it landed in are saved when they were clean before, as the
 -- server wrote the changed files no buffer holds: the project builds at once. A fix's and a
 -- sync's buffers stay modified, for you to look at. FIXED: see finish.
-local function apply(client, plan, fixed, applied, checklist)
+local function apply(client, plan, fixed, applied, from_status)
   local root = client.config.root_dir
   local unsaved = unsaved_before(root, plan)
   command(client, "spellbook.apply", { plan.id }, function(reply)
@@ -412,18 +444,19 @@ local function apply(client, plan, fixed, applied, checklist)
       say(("spellbook: %s was not written: %s"):format(reply.refused.path, reply.refused.why), vim.log.levels.WARN)
     end
     if not fixed then reply.unsaved = save_landed(root, reply, unsaved) end
-    finish(client, reply, fixed)
-    if checklist then
-      require("sorcerer.spellbook_steps").after_apply(client, checklist, holes_to_fill(reply.holes))
-    end
+    finish(client, reply, fixed, from_status ~= nil)
+    require("sorcerer.spellbook_status").after_apply(client, {
+      from = from_status, holes_left = holes_to_fill(reply.holes), wrote = first_written(reply),
+    })
   end)
 end
 
 -- Apply a generation's PLAN from CLIENT: the window's Enter (spellbook_window.lua). APPLIED()
--- runs once the server applied it (not on a stop). CHECKLIST (`{ sequence, root, step, trusted }`),
--- when the window was opened from a sequence's checklist, is reported to spellbook_steps.lua.
-function M.apply_generation(client, plan, applied, checklist)
-  apply(client, plan, nil, applied, checklist)
+-- runs once the server applied it (not on a stop). FROM_STATUS (`{ root, flow, step, trusted }`,
+-- or `{ start = true }`), when the window was opened from the status buffer, is reported back to
+-- it (spellbook_status.lua); an apply started there opens no file and starts no hole session.
+function M.apply_generation(client, plan, applied, from_status)
+  apply(client, plan, nil, applied, from_status)
 end
 
 -- the narrowest screen the window opens on; a narrower one gets the prompt chain
@@ -438,17 +471,25 @@ local function window_opens(client)
   return vim.tbl_contains(provider.commands or {}, "spellbook.form")
 end
 
+-- GENERATORS without the rows an older server lists for a sequence (`kind = "sequence"`): the
+-- status buffer is where a sequence's steps are, not a row to pick.
+function M.without_sequences(generators)
+  return vim.tbl_filter(function(generator) return generator.kind ~= "sequence" end, generators)
+end
+local without_sequences = M.without_sequences
+
 -- Open the window, or on a narrow screen the prompts, on the generator NAMED (nil asks which)
 -- with GIVEN, the inputs already answered (`{ name = value }`).
-local function new_with(client, named, given, checklist)
+local function new_with(client, named, given, from_status)
   if window_opens(client) then
-    return require("sorcerer.spellbook_window").open(client, { generator = named, given = given, checklist = checklist })
+    return require("sorcerer.spellbook_window").open(client, { generator = named, given = given, from_status = from_status })
   end
-  command(client, "spellbook.generators", {}, function(generators)
+  command(client, "spellbook.generators", {}, function(listed)
+    local generators = without_sequences(listed)
     local function with(generator)
       ask_inputs(client, generator, given, function(values)
         make_plan(client, generator, values, false, function(plan)
-          require("sorcerer.spellbook_plan").show(plan, function() apply(client, plan, nil, nil, checklist) end)
+          require("sorcerer.spellbook_plan").show(plan, function() apply(client, plan, nil, nil, from_status) end)
         end)
       end)
     end
@@ -462,9 +503,6 @@ local function new_with(client, named, given, checklist)
       prompt = "Generator",
       format_item = function(g) return g.name .. " — " .. g.summary end,
     }, function(generator)
-      if generator and generator.kind == "sequence" then
-        return require("sorcerer.spellbook_steps").open(client, { sequence = generator.id })
-      end
       if generator then with(generator) end
     end)
   end)
@@ -473,7 +511,7 @@ end
 -- `:Spellbook new [generator] [input=value…]`: the window (spellbook_window.lua), or on a narrow
 -- screen the prompt chain: pick, answer, preview the plan, apply.
 function M.new(args)
-  local client = client_here()
+  local client = M.client_here()
   if not client then
     return say("spellbook: open a file in the project first (and check `spellbook.enabled` and that the spellbook binary is installed)", vim.log.levels.WARN)
   end
@@ -489,14 +527,14 @@ end
 -- `spellbook.open`): the window on that generator with the root filled in, or on a narrow screen
 -- the prompts with it filled. ARGUMENTS is `{ generator id, { input = value }, show }`; the last
 -- is for VS Code and is ignored here. CTX is the code action's (the client it came from); the
--- checklist (spellbook_steps.lua) adds `checklist`, which an apply then reports back to.
+-- status buffer (spellbook_status.lua) adds `from_status`, which an apply then reports back to.
 -- Example: `{ "persistence", { root = "Workout" }, true }` opens `persistence` for Workout.
 function M.open_step(arguments, ctx)
   local generator, given = arguments and arguments[1], (arguments and arguments[2]) or {}
-  local client = (ctx and ctx.client_id and vim.lsp.get_client_by_id(ctx.client_id)) or client_here()
+  local client = (ctx and ctx.client_id and vim.lsp.get_client_by_id(ctx.client_id)) or M.client_here()
   if not client then return say("spellbook: open a file in the project first", vim.log.levels.WARN) end
   if type(generator) ~= "string" then return say("spellbook: the action names no generator", vim.log.levels.WARN) end
-  new_with(client, generator, given, ctx and ctx.checklist)
+  new_with(client, generator, given, ctx and ctx.from_status)
 end
 
 -- ---- :Spellbook fix ----
@@ -524,7 +562,7 @@ function M.fix(arg, ctx)
   end
   local buf = ctx and ctx.bufnr or vim.api.nvim_get_current_buf()
   if vim.bo[buf].modified then return say(M.dirty_text(fix.file), vim.log.levels.WARN) end
-  local client = (ctx and ctx.client_id and vim.lsp.get_client_by_id(ctx.client_id)) or client_here()
+  local client = (ctx and ctx.client_id and vim.lsp.get_client_by_id(ctx.client_id)) or M.client_here()
   if not client then
     return say("spellbook: open a file in the project first", vim.log.levels.WARN)
   end
@@ -569,7 +607,7 @@ end
 -- `:Spellbook sync`: every owned region refreshed, the plan shown (each region file's hunks),
 -- <CR> lands it through the editor.
 function M.sync()
-  local client = client_here()
+  local client = M.client_here()
   if not client then
     return say("spellbook: open a file in the project first (and check `spellbook.enabled` and that the spellbook binary is installed)", vim.log.levels.WARN)
   end
@@ -698,7 +736,7 @@ end
 -- code action's (the client and buffer it came from).
 function M.model(what, ctx)
   local buf = ctx and ctx.bufnr or vim.api.nvim_get_current_buf()
-  local client = (ctx and ctx.client_id and vim.lsp.get_client_by_id(ctx.client_id)) or client_here()
+  local client = (ctx and ctx.client_id and vim.lsp.get_client_by_id(ctx.client_id)) or M.client_here()
   if not client then return say("spellbook: open a file in the project first", vim.log.levels.WARN) end
   what = (what and what ~= "") and what or project_path(buf, client.config.root_dir)
   command(client, "spellbook.model", { what, false }, function(reply)
@@ -706,6 +744,18 @@ function M.model(what, ctx)
     if reply.not_aggregate then return say("spellbook: " .. reply.not_aggregate) end
     require("sorcerer.spellbook_read").show(reply)
   end)
+end
+
+-- Start the hole session on the one hole HOLE (`{ name, kind, line, column, text }` from the
+-- status, 1-based) of BUF, the current buffer: its placeholder is selected and typing replaces it.
+-- The placeholder runs to the end of the mark the server drew there, else to the end of the line.
+-- False when holes are set to run no session (`hole_keys = false`, or conjure fills them).
+function M.hole_session(client, buf, hole)
+  local keys = session_keys()
+  if not keys then return false end
+  local conjure = conjure_for(client) and require("sorcerer.keys").conjure_lhs() or nil
+  require("sorcerer.spellbook_holes").start(buf, { hole_stop(buf, hole) }, keys, conjure, {})
+  return true
 end
 
 -- OPTS is the `spellbook` table of setup.
@@ -718,6 +768,7 @@ function M.setup(o)
     if sub == "holes" then return M.holes() end
     if sub == "sync" then return M.sync() end
     if sub == "model" then return M.model(c.fargs[1]) end
+    if sub == "status" then return require("sorcerer.spellbook_status").command(c.fargs[1]) end
     if sub == "fix" then
       local given = {}
       for _, arg in ipairs(c.fargs) do
@@ -726,12 +777,12 @@ function M.setup(o)
       end
       return M.fix_here(given)
     end
-    say("spellbook: use `:Spellbook new [generator] [input=value…]`, `:Spellbook fix [input=value…]`, `:Spellbook sync`, `:Spellbook model [name]`, `:Spellbook check [file…]` or `:Spellbook holes`", vim.log.levels.WARN)
+    say("spellbook: use `:Spellbook new [generator] [input=value…]`, `:Spellbook fix [input=value…]`, `:Spellbook sync`, `:Spellbook model [name]`, `:Spellbook status [Root]`, `:Spellbook check [file…]` or `:Spellbook holes`", vim.log.levels.WARN)
   end, {
     nargs = "*",
     complete = function(lead, line)
       if not line:match("^%s*Spellbook%s+%S*$") then return {} end
-      return vim.tbl_filter(function(s) return vim.startswith(s, lead) end, { "new", "fix", "sync", "model", "check", "holes" })
+      return vim.tbl_filter(function(s) return vim.startswith(s, lead) end, { "new", "fix", "sync", "model", "status", "check", "holes" })
     end,
     desc = "spellbook: write a generator's files",
   })

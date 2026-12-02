@@ -1,11 +1,12 @@
 -- sorcerer's keys, all under one prefix (`<leader>m`), grouped by product:
 --
 --   <leader>m   the common ones: a do this (lackey) · f fix this · g generate… (spellbook) ·
---               n conjure (do the next step) · u undo the last change · w why is this flagged? (scry) ·
+--               m the status of the aggregate flow (spellbook) · n conjure (do the next step) · u undo the last change · w why is this flagged? (scry) ·
 --               q stop the running task (lackey)
 --   <leader>ms  scry: w why · r review this file now · x dismiss · l list findings · c show code
 --   <leader>mc  conjure: n conjure (do the next step) · t try again with more effort · u undo · w why
---   <leader>mb  spellbook: g generate · f fix · k check this file · s sync regions · h list holes
+--   <leader>mb  spellbook: g generate · f fix · k check this file · s sync regions · h list holes ·
+--               m status
 --   <leader>ml  lackey: a do this · q stop · d show the diff · z undo the task · j journal ·
 --               o open the answer · x dismiss · l label what you wrote
 --
@@ -32,6 +33,7 @@ M.table_of_keys = {
   { name = "do", key = "a", tool = "lackey", title = "lackey: do this", prefix = true, none = no_offer, desc = "do this" },
   { name = "fix", key = "f", tool = any_tool, run = "fix_this", desc = "fix this" },
   { name = "generate", key = "g", tool = "spellbook", cmd = "Spellbook new", desc = "generate…" },
+  { name = "status", key = "m", tool = "spellbook", cmd = "Spellbook status", desc = "status of the aggregate flow" },
   { name = "next_step", key = "n", modes = { "n", "v" }, tool = "conjure", title = "Conjure here", desc = "conjure (do the next step)" },
   { name = "undo", key = "u", tool = writers, run = "undo_last", desc = "undo the last change" },
   { name = "why", key = "w", tool = "scry", title = "scry: Show why", none = "scry: no finding on this line", desc = "why is this flagged?" },
@@ -53,6 +55,7 @@ M.table_of_keys = {
   { name = "spellbook_check", key = "bk", tool = "spellbook", run = "check_file", desc = "check this file" },
   { name = "spellbook_sync", key = "bs", tool = "spellbook", cmd = "Spellbook sync", desc = "sync regions" },
   { name = "spellbook_holes", key = "bh", tool = "spellbook", cmd = "Spellbook holes", desc = "list holes" },
+  { name = "spellbook_status", key = "bm", tool = "spellbook", cmd = "Spellbook status", desc = "status of the aggregate flow" },
   -- lackey
   { name = "lackey_do", key = "la", tool = "lackey", title = "lackey: do this", prefix = true, none = no_offer, desc = "do this" },
   { name = "lackey_stop", key = "lq", tool = "lackey", title = "lackey: Stop this task", desc = "stop" },
