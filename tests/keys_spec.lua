@@ -155,6 +155,56 @@ describe("sorcerer.keys", function()
     assert.same({ "conjure.undo" }, executed())
   end)
 
+  describe("a conjure key on a line conjure offers nothing for", function()
+    local nothing_to_do = "conjure: nothing to do on this line · conjure works inside a function, on a hole, or where the code does not parse"
+    local no_change_of_conjures = "conjure: no change of conjure's on this line"
+    before_each(function()
+      vim.cmd("silent! %bwipeout!")
+      stop_all()
+      unmap_all()
+      vim.env.FAKE_LSP_LOG = vim.fn.tempname()
+      vim.env.FAKE_LSP_NAME = "conjure"
+    end)
+
+    -- the keys' sentence, once the fake conjure (which offers no action) has answered
+    local function said_by(key)
+      vim.env.FAKE_LSP_REPLIES = vim.fn.tempname()
+      sorcerer.setup({ scry = { enabled = false }, conjure = { enabled = true, cmd = { fake, "lsp" } } })
+      vim.cmd.edit(project() .. "/src/a.py")
+      -- the client of this buffer, whatever other tests' buffers have started
+      local function here() return vim.lsp.get_clients({ bufnr = 0, name = "conjure" })[1] end
+      wait(function() return here() ~= nil and here().initialized end)
+      local said
+      local real = vim.notify
+      vim.notify = function(msg) said = msg end
+      vim.fn.maparg(key, "n", false, true).callback()
+      local ok = vim.wait(5000, function() return said ~= nil end, 10)
+      vim.notify = real
+      assert.is_true(ok, "nothing was said")
+      return said
+    end
+
+    it("<leader>mn says conjure has nothing to do on the line", function()
+      assert.equals(nothing_to_do, said_by("<leader>mn"))
+    end)
+
+    it("<leader>mcn says the same", function()
+      assert.equals(nothing_to_do, said_by("<leader>mcn"))
+    end)
+
+    it("<leader>mct (try again) says conjure has no change on the line", function()
+      assert.equals(no_change_of_conjures, said_by("<leader>mct"))
+    end)
+
+    it("<leader>mcu (undo) says conjure has no change on the line", function()
+      assert.equals(no_change_of_conjures, said_by("<leader>mcu"))
+    end)
+
+    it("<leader>mcw (why) says conjure has no change on the line", function()
+      assert.equals(no_change_of_conjures, said_by("<leader>mcw"))
+    end)
+  end)
+
   describe("undo the last change (<leader>mu)", function()
     local last = require("sorcerer.last_change")
     before_each(function()

@@ -24,6 +24,11 @@ local any_tool = { "scry", "conjure", "lackey", "spellbook" }
 -- the key were broken
 local no_offer = "lackey: no offer on this line: it was not read as an instruction. Ask for something new (`# Add a median(prices) function …`) or label it (`lackey: this was an instruction`)"
 
+-- what to say when conjure has no action on the line (it offers itself only inside a function,
+-- on a hole, or in code that does not parse), and when it has no change of its own there
+local nothing_to_do = "conjure: nothing to do on this line · conjure works inside a function, on a hole, or where the code does not parse"
+local no_change_of_conjures = "conjure: no change of conjure's on this line"
+
 -- Every key, in the order :checkhealth lists them. `key` is what follows the prefix; `tool` is
 -- the tool that must be on (a list: any one of them); then what the key runs: a server's action
 -- by `title` (`prefix`: a title that starts so; `choose`: pick among the matches; `none`: what
@@ -34,7 +39,7 @@ M.table_of_keys = {
   { name = "fix", key = "f", tool = any_tool, run = "fix_this", desc = "fix this" },
   { name = "generate", key = "g", tool = "spellbook", cmd = "Spellbook new", desc = "generate…" },
   { name = "status", key = "m", tool = "spellbook", cmd = "Spellbook status", desc = "status of the aggregate flow" },
-  { name = "next_step", key = "n", modes = { "n", "v" }, tool = "conjure", title = "Conjure here", desc = "conjure (do the next step)" },
+  { name = "next_step", key = "n", modes = { "n", "v" }, tool = "conjure", title = "Conjure here", none = nothing_to_do, desc = "conjure (do the next step)" },
   { name = "undo", key = "u", tool = writers, run = "undo_last", desc = "undo the last change" },
   { name = "why", key = "w", tool = "scry", title = "scry: Show why", none = "scry: no finding on this line", desc = "why is this flagged?" },
   { name = "stop", key = "q", tool = "lackey", title = "lackey: Stop this task", desc = "stop the running task" },
@@ -45,10 +50,10 @@ M.table_of_keys = {
   { name = "scry_list", key = "sl", tool = "scry", run = "list_findings", desc = "list findings" },
   { name = "scry_code", key = "sc", tool = "scry", title = "scry: Show code", none = "scry: no finding on this line cites code", desc = "show the code it cites" },
   -- conjure
-  { name = "conjure_next", key = "cn", modes = { "n", "v" }, tool = "conjure", title = "Conjure here", desc = "conjure (do the next step)" },
-  { name = "conjure_try_again", key = "ct", tool = "conjure", title = "conjure: Try harder", desc = "try the change again with more effort" },
-  { name = "conjure_undo", key = "cu", tool = "conjure", title = "conjure: Undo", desc = "undo conjure's change" },
-  { name = "conjure_why", key = "cw", tool = "conjure", title = "conjure: Show why", desc = "why conjure made this change" },
+  { name = "conjure_next", key = "cn", modes = { "n", "v" }, tool = "conjure", title = "Conjure here", none = nothing_to_do, desc = "conjure (do the next step)" },
+  { name = "conjure_try_again", key = "ct", tool = "conjure", title = "conjure: Try harder", none = no_change_of_conjures, desc = "try the change again with more effort" },
+  { name = "conjure_undo", key = "cu", tool = "conjure", title = "conjure: Undo", none = no_change_of_conjures, desc = "undo conjure's change" },
+  { name = "conjure_why", key = "cw", tool = "conjure", title = "conjure: Show why", none = no_change_of_conjures, desc = "why conjure made this change" },
   -- spellbook
   { name = "spellbook_generate", key = "bg", tool = "spellbook", cmd = "Spellbook new", desc = "generate…" },
   { name = "spellbook_fix", key = "bf", tool = "spellbook", run = "spellbook_fix", desc = "fix" },
