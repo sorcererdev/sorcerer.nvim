@@ -169,4 +169,35 @@ describe("sorcerer.conjure", function()
     progress("conjure", "begin", "conjuring a change")
     assert.equals("scry: reviewing 2 units  conjure: conjuring a change", sorcerer.status())
   end)
+
+  it("a no-change is the last thing echoed, and warns so it stays on screen", function()
+    local root = project()
+    vim.cmd.edit(root .. "/src/a.py")
+    wait(function() return #clients() == 1 and clients()[1].initialized end)
+    local c = clients()[1]
+    local text = "conjure: no change · nothing left that I can see; try a different line"
+    local level
+    local real = vim.notify
+    vim.notify = function(msg, lvl, o) level = lvl; return real(msg, lvl, o) end
+    vim.cmd("messages clear")
+    c.handlers["window/showMessage"](nil, { type = 3, message = text }, { client_id = c.id })
+    progress("conjure", "end")
+    vim.notify = real
+    assert.equals(vim.log.levels.WARN, level)
+    local lines = vim.split(vim.fn.execute("messages"), "\n", { trimempty = true })
+    assert.equals(text, lines[#lines])
+  end)
+
+  it("other messages from conjure keep the level they were sent at", function()
+    local root = project()
+    vim.cmd.edit(root .. "/src/a.py")
+    wait(function() return #clients() == 1 and clients()[1].initialized end)
+    local c = clients()[1]
+    local level
+    local real = vim.notify
+    vim.notify = function(_, lvl) level = lvl end
+    c.handlers["window/showMessage"](nil, { type = 3, message = "conjure: something else" }, { client_id = c.id })
+    vim.notify = real
+    assert.equals(vim.log.levels.INFO, level)
+  end)
 end)
