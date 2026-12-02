@@ -177,7 +177,7 @@ display back):
 |---|---|---|
 | a hole | `◇` (`spellbook.signs.hole`), and the placeholder itself underlined | `SorcererHole` (`Special`), `SorcererHolePlaceholder` (`DiagnosticUnderlineHint`) |
 | a rule finding | `≡` (`spellbook.signs.rule`) | `SorcererRuleError`, `SorcererRuleWarn`, `SorcererRuleHint` by severity (`DiagnosticSign*`) |
-| a conjured change | `✦` (`conjure.sign`), its line number tinted | `SorcererConjured` (`DiagnosticSignOk`) |
+| a conjured change | `✦` (`conjure.sign`), its line number tinted; not underlined, as it is a record of what conjure wrote, not a problem | `SorcererConjured` (`DiagnosticSignOk`) |
 
 The plan float from `:Spellbook new` also colours each new file as its language, with the
 tree-sitter parser you have for it (a file whose language has no parser stays plain).
