@@ -874,7 +874,7 @@ end
 -- ---- the key line ----
 
 -- the keys the window lists, by what has the cursor; the form's are put together per field
-local MOVE_IN_TABLE = "Tab/h/l next cell · j/k row · a add a field · dd remove"
+local MOVE_IN_TABLE = "Tab/h/l next cell · j/k row · a add a row · dd remove"
 local FORM_KEYS = {
   text = "i/Enter edit · c clear · Tab/j/k move",
   menu = "Enter/Space choose · Tab/j/k move",
@@ -886,7 +886,7 @@ local FORM_KEYS = {
   name = "i/Enter/c edit name · u put back the proposed name · Tab/j/k move",
   judgement = "Enter/Space choose · Tab/j/k move",
   none = "Tab/j/k move",
-  add = "Enter/a add a field · Tab/j/k move",
+  add = "Enter/a add a row · Tab/j/k move",
 }
 local FORM_TAIL = " · C-s apply · C-o full review · Esc close "
 

@@ -26,6 +26,8 @@ local spellbook = require("sorcerer.spellbook")
 local ns = vim.api.nvim_create_namespace("sorcerer_spellbook_steps")
 
 local KEYS = " Enter step · r check · R refresh · o other aggregate · Esc close "
+-- Once every step is done there is nothing to open or check: only these keys are left.
+local KEYS_ALL_DONE = " R refresh · o other aggregate · Esc close "
 
 -- the checklist open now, or nil: only one at a time
 local current = nil
@@ -70,10 +72,37 @@ local function layout(state)
       table.insert(dim_rows, #lines)
     end
   end
+  local finished = M.all_done(reply)
+  if finished then
+    table.insert(lines, "")
+    table.insert(lines, M.all_done_text(reply))
+  end
   table.insert(lines, "")
-  table.insert(lines, KEYS)
+  table.insert(lines, finished and KEYS_ALL_DONE or KEYS)
   table.insert(dim_rows, #lines)
   return lines, step_rows, dim_rows
+end
+
+-- True when the reply has steps and every one is done: made, its holes filled, its check passed.
+function M.all_done(reply)
+  local steps = reply.steps or {}
+  if #steps == 0 then return false end
+  for _, step in ipairs(steps) do
+    if step.status ~= "done" then return false end
+  end
+  return true
+end
+
+-- The line under a finished checklist. Example: ` All 4 steps are done and checked: nothing
+-- left to do for Exercise.`
+function M.all_done_text(reply)
+  return (" All %d steps are done and checked: nothing left to do for %s."):format(#reply.steps, reply.root or "this aggregate")
+end
+
+-- What a key on a done step says instead of running it. Example: `spellbook: step 2,
+-- Persistence, is done and checked. Edit its files and it opens again.`
+local function done_step_text(step)
+  return ("spellbook: step %d, %s, is done and checked. Edit its files and it opens again."):format(step.number, step.name)
 end
 
 -- What to send the server to name ROOT (`{ name, feature }`) among ROOTS: its name, or
@@ -212,6 +241,7 @@ end
 local function open_step_here(state)
   local step = step_here(state)
   if not step then return end
+  if step.status == "done" then return say(done_step_text(step)) end
   if step.status == "waits" or not step.generator then
     return say(("spellbook: %s"):format((step.notes or {})[1] or "this step waits"), vim.log.levels.WARN)
   end
@@ -287,6 +317,7 @@ end
 local function recheck(state)
   local step = step_here(state)
   if not step or state.checking then return end
+  if step.status == "done" then return say(done_step_text(step)) end
   run_checks_to(state, state.reply, step.number)
 end
 

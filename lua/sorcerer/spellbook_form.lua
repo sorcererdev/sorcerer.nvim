@@ -384,7 +384,7 @@ draw_table = function(drawn, form, input, label)
       stop(drawn, { from = cell.from, to = cell.to, input = input.name, what = "item", item = index, column = cell.column.name })
     end
   end
-  local add = indent .. "+ add a field (a)"
+  local add = indent .. "+ add a row (a)"
   put(drawn, add, { input = input.name, what = "add" })
   stop(drawn, { from = #indent, to = #add, input = input.name, what = "add" })
 end

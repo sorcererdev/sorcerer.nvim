@@ -245,12 +245,12 @@ only the keys that work on what the cursor is on.
 │Fields     Name   Kind       Points to  Unique  Optional││                                    │
 │           title  text                  [x]     [ ]     ││                                    │
 │           owner  reference                     [ ]     ││                                    │
-│           + add a field (a)                            ││                                    │
+│           + add a row (a)                            ││                                    │
 │Page size  50                                           ││                                    │
 │                                                        ││                                    │
 │Problem: Choose what "owner" points to.                 ││                                    │
 ╰────────────────────────────────────────────────────────╯╰────────────────────────────────────╯
- i/Enter edit · c clear · Tab/h/l next cell · j/k row · a add a field · dd remove · C-s apply · …
+ i/Enter edit · c clear · Tab/h/l next cell · j/k row · a add a row · dd remove · C-s apply · …
 ```
 
 - **Generators.** The project's generators, the ones you applied lately in this project first
@@ -284,10 +284,10 @@ only the keys that work on what the cursor is on.
     flag, in the pack's words (`Name  Kind  Points to  Unique  Optional`). A cell that does not
     apply to its row (Points to on a text field, Unique on a reference) is blank and skipped.
     `<Tab>`, `h`/`l` and the arrows move cell to cell, then to the next row, then to
-    `+ add a field`, then to the next input; `j`/`k` move row to row. `<Space>` or `<CR>` toggles
-    a checkbox. `a` anywhere in the table, or `<CR>` on `+ add a field`, adds a row and walks it:
+    `+ add a row`, then to the next input; `j`/`k` move row to row. `<Space>` or `<CR>` toggles
+    a checkbox. `a` anywhere in the table, or `<CR>` on `+ add a row`, adds a row and walks it:
     type its Name, `<CR>` opens Kind, picking `reference` opens Points to's picker, and the cursor
-    then waits on `+ add a field` for the next one (`<CR>` again). Finishing an empty Name on a
+    then waits on `+ add a row` for the next one (`<CR>` again). Finishing an empty Name on a
     new row removes it and leaves the table. `dd` removes the row under the cursor. A row with a
     problem has its Name underlined. Columns are as wide as their widest cell and change only
     when you finish a cell.
