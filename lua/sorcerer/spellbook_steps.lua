@@ -11,7 +11,7 @@
 --   │ ○ 4  Routes and pages                                     │
 --   │        waits for step 3                                   │
 --   │                                                           │
---   │ Enter step · r check · R refresh · o root · Esc close     │
+--   │ Enter step · r check · R refresh · o other aggregate · Esc close │
 --   ╰───────────────────────────────────────────────────────────╯
 --
 -- Enter on a step opens that step's generator window with the root given (the same path as the
@@ -25,7 +25,7 @@ local spellbook = require("sorcerer.spellbook")
 
 local ns = vim.api.nvim_create_namespace("sorcerer_spellbook_steps")
 
-local KEYS = " Enter step · r check · R refresh · o root · Esc close "
+local KEYS = " Enter step · r check · R refresh · o other aggregate · Esc close "
 
 -- the checklist open now, or nil: only one at a time
 local current = nil
