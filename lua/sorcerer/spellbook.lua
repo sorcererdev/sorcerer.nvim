@@ -227,8 +227,9 @@ end
 local function hole_stop(buf, hole)
   local row, column = hole.line - 1, hole.column - 1
   local stop_at = { line = row, character = 100000 }
+  if hole.end_column then stop_at.character = hole.end_column - 1 end
   for _, mark in ipairs(vim.diagnostic.get(buf, { lnum = row })) do
-    if mark.source == "spellbook" and mark.col == column and mark.end_lnum and mark.end_col and mark.end_col > mark.col then
+    if not hole.end_column and mark.source == "spellbook" and mark.col == column and mark.end_lnum and mark.end_col and mark.end_col > mark.col then
       local line = vim.api.nvim_buf_get_lines(buf, mark.end_lnum, mark.end_lnum + 1, false)[1] or ""
       stop_at = { line = mark.end_lnum, character = utf16_column(line, mark.end_col) }
     end
@@ -437,7 +438,7 @@ end
 local function apply(client, plan, fixed, applied, from_status)
   local root = client.config.root_dir
   local unsaved = unsaved_before(root, plan)
-  command(client, "spellbook.apply", { plan.id }, function(reply)
+  command(client, "spellbook.apply", from_status and { plan.id, { open_first_hole = false } } or { plan.id }, function(reply)
     if reply.stop then return say(reply.stop, vim.log.levels.WARN) end
     if applied then applied() end
     if reply.refused and reply.refused ~= vim.NIL then

@@ -26,7 +26,7 @@
           "status": "partial", "mark": "◐", "line": "find_workout.rs · list_workouts.rs",
           "notes": ["check not run"],
           "holes": [
-            { "name": "refuse_log_set", "kind": "block", "file": "src/a.py", "line": 1, "column": 5,
+            { "name": "refuse_log_set", "kind": "block", "file": "src/a.py", "line": 1, "column": 5, "end_column": 6,
               "text": "refuse_log_set  a.py:1" },
             { "name": "refuse_add_entry", "kind": "block", "file": "src/b.py", "line": 1, "column": 1,
               "text": "refuse_add_entry  b.py:1" }
