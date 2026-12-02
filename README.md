@@ -114,6 +114,7 @@ product's name.
 | `<leader>ma` | do this: lackey's offer on the line (whatever its price); with no offer there, it says so | lackey |
 | `<leader>mf` | fix this: the line's spellbook fix, else the line's preferred quick fix (any server's) | any |
 | `<leader>mg` | generate…: `:Spellbook new`, a generator's files | spellbook |
+| `<leader>mm` | the status buffer: where each aggregate's steps stand (`:Spellbook status`) | spellbook |
 | `<leader>mn` | conjure (do the next step): conjure writes one change here (normal and visual) | conjure |
 | `<leader>mu` | undo the last change, whichever tool made it, and say which | conjure, lackey, spellbook |
 | `<leader>mw` | why is this flagged? scry's explanation of the finding on the line | scry |
@@ -135,6 +136,7 @@ product's name.
 | `<leader>mbk` | check this file: `:Spellbook check <file>` into the quickfix list | spellbook |
 | `<leader>mbs` | sync regions (`:Spellbook sync`) | spellbook |
 | `<leader>mbh` | list holes: `:Spellbook holes`, the open holes into the quickfix list | spellbook |
+| `<leader>mbm` | the status buffer (`:Spellbook status`), as `<leader>mm` | spellbook |
 | **lackey** | | |
 | `<leader>mla` | do this | lackey |
 | `<leader>mlq` | stop the task | lackey |
@@ -154,9 +156,10 @@ last edit). It says whose change it undid: `undo: conjure's last change (a.py:12
 
 Change a key, or set one to `false` to skip it, by its name: `keys = { prefix = "<leader>m",
 undo = false, spellbook_check = "bc" }`; `keys = false` binds none. The names are `do`, `fix`,
-`generate`, `next_step`, `undo`, `why`, `stop`, `scry_why`, `scry_review`, `scry_dismiss`,
+`generate`, `status`, `next_step`, `undo`, `why`, `stop`, `scry_why`, `scry_review`, `scry_dismiss`,
 `scry_list`, `scry_code`, `conjure_next`, `conjure_try_again`, `conjure_undo`, `conjure_why`,
 `spellbook_generate`, `spellbook_fix`, `spellbook_check`, `spellbook_sync`, `spellbook_holes`,
+`spellbook_status`,
 `lackey_do`, `lackey_stop`, `lackey_diff`, `lackey_undo`, `lackey_journal`, `lackey_open_answer`,
 `lackey_dismiss` and `lackey_label`. A key you have already mapped is never overwritten: it is
 skipped and `:checkhealth sorcerer` lists it, as it lists a name that is not one of these (the
@@ -369,6 +372,42 @@ with the root filled in, as `:Spellbook new persistence root=Workout` does; on a
 than 110 columns it asks the prompts instead. (A spellbook that offers these actions is one that
 serves `spellbook.open`.)
 
+**The status buffer.** `:Spellbook status [Root]` (or `<leader>mm`) opens one read-only buffer,
+`spellbook://status`, in a split along the bottom (15 lines; `spellbook.status` moves or resizes
+it). It is where an aggregate's steps stand, drawn from the server's `spellbook.status` and
+nothing else: every sentence in it is the server's.
+
+```
+workouts · Workout                                      2 of 4 steps done
+
+  ✔ 1  Domain model   workout.rs · workout_test.rs
+  ✔ 2  Persistence    workout_repo.rs · workout_rows.rs
+  ◐ 3  Use cases      find_workout.rs · list_workouts.rs
+         check not run
+         refuse_log_set    log_set_workout_test.rs:219
+  ○ 4  Routes and pages
+         waits for step 3
+
+  ⏎ open   r check   s switch   n new Aggregate root   R refresh   q close
+```
+
+- `<CR>` on a step does what the server says it does: opens the generator's form with the root
+  given, opens the step's file, or says why there is nothing to do. On a hole line it opens the
+  hole's file at the placeholder (in the window you came from) and starts the hole session.
+- `r` checks the step under the cursor (a hole line counts as its step), after each earlier step
+  whose check has not run or whose files changed, and stops at the first failure. The step says
+  `checking…` meanwhile. A failed check's last lines (at most 40) stay dimmed under it until it
+  is checked again.
+- `s` picks another root (each with its mark, label and progress); `n` opens the form that
+  makes a new root (shown only when the server names one); `R` asks again; `q` closes the window
+  and keeps the buffer.
+- The buffer stays on its root while you save files of other roots. The command, run from another
+  root's file, switches to it. It redraws after a save in the project, an apply, a check, and
+  when the cursor enters it, keeping the cursor on the same step by number and name.
+- An apply started from the status opens no file and starts no hole session: focus comes back to
+  the status on the step it applied, or on its first hole. A step that left no hole is checked at
+  once in a trusted project. Needs a spellbook that serves `spellbook.status`.
+
 **Holes work like snippet placeholders.** After the apply you land on the first hole's
 placeholder, selected (select mode): type and it is replaced. `<Tab>` moves to the next hole,
 `<S-Tab>` back; the message line says where you are, `hole 1 of 3 · field: its first input · type
@@ -388,6 +427,7 @@ buffer-local map you had on those keys is put back at the end. No session runs w
 | `spellbook.cmd` | `{ "spellbook", "lsp" }` | the program, if not on your PATH |
 | `spellbook.conjure_holes` | `false` | conjure the first hole after `:Spellbook new` |
 | `spellbook.hole_keys` | `{ next = "<Tab>", prev = "<S-Tab>" }` | the keys between holes after `:Spellbook new`; `false` = no session |
+| `spellbook.status` | `{ position = "bottom", size = 15 }` | where `:Spellbook status` opens: a split along the `"bottom"` (`size` lines high), at the `"right"` (`size` columns wide) or in a `"tab"` |
 | `spellbook.window` | `true` | `:Spellbook new` opens the window on a screen of 110 columns or more; `false` = the pickers, one input at a time |
 | `fixes_first` | `true` | the code-action menu lists each server's quick fixes together (preferred first, servers with a preferred fix first), then the rest; `false` = Neovim's order |
 

@@ -40,6 +40,9 @@ M.defaults = {
     -- `:Spellbook new` opens one window (generators, form, live plan) on a screen of 110 columns
     -- or more; false, or a narrower screen, asks with Neovim's pickers one input at a time
     window = true,
+    -- `:Spellbook status` (the status buffer): a split along the bottom, or the right, or a tab;
+    -- SIZE is its height (bottom) or width (right) in lines or columns
+    status = { position = "bottom", size = 15 },
   },
   -- the grey `⟳ … working` text at the end of a line a server works on: its `⟳` spins (one
   -- 90 ms timer while anything is drawn); false keeps it still

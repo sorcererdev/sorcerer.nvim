@@ -1,4 +1,4 @@
--- The one box every spellbook float fills: the generator window, a sequence's checklist, the full
+-- The one box every spellbook float fills: the generator window, the full
 -- review of a plan and the model read-out. It depends only on the editor's size, never on what the
 -- float shows, so moving between them or acting in one never resizes or moves anything.
 local M = {}

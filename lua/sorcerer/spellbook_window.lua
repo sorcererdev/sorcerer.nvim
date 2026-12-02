@@ -200,13 +200,14 @@ function M.open(client, o)
   o = o or {}
   local root = client.config.root_dir
   local here = here_in(root)
-  spellbook.command(client, "spellbook.generators", {}, function(generators)
-    if generators.stop then return say(generators.stop, vim.log.levels.WARN) end
+  spellbook.command(client, "spellbook.generators", {}, function(listed)
+    if listed.stop then return say(listed.stop, vim.log.levels.WARN) end
+    local generators = spellbook.without_sequences(listed)
     if #generators == 0 then return say("spellbook: this project has no generators", vim.log.levels.WARN) end
     local named = o.generator and vim.tbl_filter(function(g) return g.id == o.generator end, generators)[1]
     if o.generator and not named then return say(("spellbook: no generator named %s"):format(o.generator), vim.log.levels.WARN) end
     local state = {
-      client = client, root = root, here = here, checklist = o.checklist,
+      client = client, root = root, here = here, from_status = o.from_status,
       generators = recent.order(root, generators), query = "", selected = 1,
       changes = 0, shown = -1, timer = assert(vim.uv.new_timer()),
       bufs = {}, wins = {}, group = vim.api.nvim_create_augroup("sorcerer_spellbook_window", { clear = true }),
@@ -302,13 +303,6 @@ local function chosen(state)
   return state.matches[state.selected]
 end
 
--- Enter on a sequence: close the window, open that sequence's checklist (spellbook_steps.lua).
-local function open_checklist(state, sequence)
-  local client = state.client
-  M.close()
-  require("sorcerer.spellbook_steps").open(client, { sequence = sequence.id })
-end
-
 list_keys = function(state)
   local buf = state.bufs.generators
   local function map(modes, lhs, fn) vim.keymap.set(modes, lhs, fn, { buffer = buf, nowait = true }) end
@@ -317,7 +311,6 @@ list_keys = function(state)
   })
   map({ "n", "i" }, "<CR>", function()
     local generator = chosen(state)
-    if generator and generator.kind == "sequence" then return open_checklist(state, generator) end
     if generator then pick(state, generator, {}) end
   end)
   map("i", "<Down>", function() move_selection(state, 1) end)
@@ -992,7 +985,7 @@ apply = function(state)
   if state.stop then return say(state.stop, vim.log.levels.WARN) end
   if not state.plan then return end
   M.close()
-  spellbook.apply_generation(state.client, state.plan, function() recent.remember(state.root, state.generator.id) end, state.checklist)
+  spellbook.apply_generation(state.client, state.plan, function() recent.remember(state.root, state.generator.id) end, state.from_status)
 end
 
 -- C-o: the plan in the full review float (every new file's text, every hunk), on top of the
@@ -1003,7 +996,7 @@ full_review = function(state)
   local plan, opened_from = state.plan, vim.api.nvim_get_current_win()
   require("sorcerer.spellbook_plan").show(plan, function()
     M.close()
-    spellbook.apply_generation(state.client, plan, function() recent.remember(state.root, state.generator.id) end, state.checklist)
+    spellbook.apply_generation(state.client, plan, function() recent.remember(state.root, state.generator.id) end, state.from_status)
   end, nil, function()
     if not state.closed and vim.api.nvim_win_is_valid(opened_from) then vim.api.nvim_set_current_win(opened_from) end
   end)
