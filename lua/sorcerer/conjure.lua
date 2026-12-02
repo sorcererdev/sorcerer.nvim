@@ -32,15 +32,30 @@ function M.attach(buf)
   local root = M.root(buf)
   if not root then return end
   if not require("sorcerer.program").runnable("conjure", opts.cmd) then return end
-  vim.lsp.start(
-    vim.tbl_extend("error", {
-      name = "conjure",
-      cmd = opts.cmd,
-      root_dir = root,
-      flags = { debounce_text_changes = 0 },
-    }, require("sorcerer.working").client_config()),
-    { bufnr = buf }
-  )
+  local config = vim.tbl_extend("error", {
+    name = "conjure",
+    cmd = opts.cmd,
+    root_dir = root,
+    flags = { debounce_text_changes = 0 },
+  }, require("sorcerer.working").client_config())
+  config.handlers = vim.tbl_extend("error", config.handlers, { ["window/showMessage"] = M.show_message })
+  vim.lsp.start(config, { bufnr = buf })
+end
+
+-- What conjure says when its change is no change: the editor's own showing of an INFO message
+-- (`:echo`, one line) is overdrawn by the progress ending a moment later, so the person saw
+-- nothing. A WARN notification stays in the message area and in `:messages`.
+local no_change = "conjure: no change"
+
+-- Handler of conjure's `window/showMessage`: a no-change is notified as a warning, every other
+-- message is shown as the editor shows it.
+-- Example: `conjure: no change · nothing left that I can see; …` is the last line of :messages.
+function M.show_message(err, result, ctx, config)
+  local text = result and result.message
+  if type(text) == "string" and text:sub(1, #no_change) == no_change then
+    return vim.notify(text, vim.log.levels.WARN)
+  end
+  return vim.lsp.handlers["window/showMessage"](err, result, ctx, config)
 end
 
 -- "conjure: <message>" while conjure works on a change, else "".
