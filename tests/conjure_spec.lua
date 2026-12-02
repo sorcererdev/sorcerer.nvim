@@ -188,16 +188,17 @@ describe("sorcerer.conjure", function()
     assert.equals(text, lines[#lines])
   end)
 
-  it("other messages from conjure keep the level they were sent at", function()
+  it("other messages from conjure go to the editor's own handler, unchanged", function()
     local root = project()
     vim.cmd.edit(root .. "/src/a.py")
     wait(function() return #clients() == 1 and clients()[1].initialized end)
     local c = clients()[1]
-    local level
-    local real = vim.notify
-    vim.notify = function(_, lvl) level = lvl end
-    c.handlers["window/showMessage"](nil, { type = 3, message = "conjure: something else" }, { client_id = c.id })
-    vim.notify = real
-    assert.equals(vim.log.levels.INFO, level)
+    local got
+    local real = vim.lsp.handlers["window/showMessage"]
+    vim.lsp.handlers["window/showMessage"] = function(_, result) got = result end
+    local result = { type = 3, message = "conjure: something else" }
+    c.handlers["window/showMessage"](nil, result, { client_id = c.id })
+    vim.lsp.handlers["window/showMessage"] = real
+    assert.equals(result, got)
   end)
 end)
