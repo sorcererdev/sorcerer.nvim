@@ -242,6 +242,10 @@ local function draw(state, where)
     local same_root = where and where.root == state.payload.root
     local row = same_root and row_for(layout, where) or first_open_row(layout)
     pcall(vim.api.nvim_win_set_cursor, state.win, { row or 1, 0 })
+    -- a buffer that fits shows from its first line, so the header never scrolls off
+    if #layout.lines <= vim.api.nvim_win_get_height(state.win) then
+      vim.api.nvim_win_call(state.win, function() vim.fn.winrestview({ topline = 1 }) end)
+    end
   end
 end
 
