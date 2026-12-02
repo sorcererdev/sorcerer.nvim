@@ -982,13 +982,17 @@ apply = function(state)
   spellbook.apply_generation(state.client, state.plan, function() recent.remember(state.root, state.generator.id) end, state.checklist)
 end
 
--- C-o: the plan in the full review float (every new file's text, every hunk), applied from there.
+-- C-o: the plan in the full review float (every new file's text, every hunk), on top of the
+-- window. <CR> there applies and closes both; `q` goes back to where the review was opened from.
 full_review = function(state)
   if state.stop then return say(state.stop, vim.log.levels.WARN) end
   if not state.plan then return end
-  M.close()
-  require("sorcerer.spellbook_plan").show(state.plan, function()
-    spellbook.apply_generation(state.client, state.plan, function() recent.remember(state.root, state.generator.id) end, state.checklist)
+  local plan, opened_from = state.plan, vim.api.nvim_get_current_win()
+  require("sorcerer.spellbook_plan").show(plan, function()
+    M.close()
+    spellbook.apply_generation(state.client, plan, function() recent.remember(state.root, state.generator.id) end, state.checklist)
+  end, nil, function()
+    if not state.closed and vim.api.nvim_win_is_valid(opened_from) then vim.api.nvim_set_current_win(opened_from) end
   end)
 end
 

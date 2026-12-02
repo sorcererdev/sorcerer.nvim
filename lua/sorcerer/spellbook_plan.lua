@@ -150,9 +150,11 @@ function M.draw(buf, plan)
   return #lines
 end
 
--- Show PLAN in a float. ON_APPLY runs on <CR>; both keys close the float first. SETTLED names
--- the inputs a fix's finding gave, for the title.
-function M.show(plan, on_apply, settled)
+-- Show PLAN in a float. ON_APPLY runs on <CR>; `q` and <Esc> close the float. SETTLED names
+-- the inputs a fix's finding gave, for the title. ON_BACK, when given, runs after `q` or <Esc>,
+-- and the title says `q back` instead of `q cancel`: the generator window's full review opens
+-- on top of the form, and `q` returns to it with everything still typed.
+function M.show(plan, on_apply, settled, on_back)
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
   local count = M.draw(buf, plan)
@@ -162,7 +164,8 @@ function M.show(plan, on_apply, settled)
     relative = "editor",
     style = "minimal",
     border = "rounded",
-    title = M.title(plan, settled),
+    title = on_back and M.title(plan, settled):gsub("q cancel $", "q back ") or M.title(plan, settled),
+    zindex = 60,
     width = width,
     height = height,
     row = math.floor((vim.o.lines - height) / 2) - 1,
@@ -175,8 +178,12 @@ function M.show(plan, on_apply, settled)
     close()
     on_apply()
   end, { buffer = buf, nowait = true })
+  local function leave()
+    close()
+    if on_back then on_back() end
+  end
   for _, key in ipairs({ "q", "<Esc>" }) do
-    vim.keymap.set("n", key, close, { buffer = buf, nowait = true })
+    vim.keymap.set("n", key, leave, { buffer = buf, nowait = true })
   end
   return buf
 end

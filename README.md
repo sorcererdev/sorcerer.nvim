@@ -305,7 +305,8 @@ only the keys that work on what the cursor is on.
   than applying. A `<C-s>` that waits for the plan is dropped by any change you make meanwhile.
 
 `<C-s>` in the form (or `<CR>` in the preview) applies, `<C-o>` opens the plan in the full review
-float (every new file's text, every hunk) to apply from there, `<Esc>` or `q` closes. (`<CR>` in
+float (every new file's text, every hunk) on top of the form, to apply from there with `<CR>` or
+go back to the form with `q`, `<Esc>` or `q` closes. (`<CR>` in
 the form edits, so applying has its own key there.) On a screen under 110 columns, with
 `spellbook.window = false`, or with a spellbook older than 0.9, `:Spellbook new` asks each input
 with `vim.ui.select` and `vim.ui.input` instead (so your picker plugin shows them; an enum that
