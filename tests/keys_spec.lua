@@ -159,6 +159,7 @@ describe("sorcerer.keys", function()
     local nothing_to_do = "conjure: nothing to do on this line · conjure works inside a function, on a hole, or where the code does not parse"
     local no_change_of_conjures = "conjure: no change of conjure's on this line"
     before_each(function()
+      vim.cmd("silent! %bwipeout!")
       stop_all()
       unmap_all()
       vim.env.FAKE_LSP_LOG = vim.fn.tempname()
@@ -170,8 +171,9 @@ describe("sorcerer.keys", function()
       vim.env.FAKE_LSP_REPLIES = vim.fn.tempname()
       sorcerer.setup({ scry = { enabled = false }, conjure = { enabled = true, cmd = { fake, "lsp" } } })
       vim.cmd.edit(project() .. "/src/a.py")
-      wait(function() return #clients("conjure") == 1 and clients("conjure")[1].initialized end)
-      wait(function() return #vim.lsp.get_clients({ bufnr = 0, name = "conjure" }) == 1 end)
+      -- the client of this buffer, whatever other tests' buffers have started
+      local function here() return vim.lsp.get_clients({ bufnr = 0, name = "conjure" })[1] end
+      wait(function() return here() ~= nil and here().initialized end)
       local said
       local real = vim.notify
       vim.notify = function(msg) said = msg end
