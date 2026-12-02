@@ -114,7 +114,7 @@ product's name.
 | `<leader>ma` | do this: lackey's offer on the line (whatever its price); with no offer there, it says so | lackey |
 | `<leader>mf` | fix this: the line's spellbook fix, else the line's preferred quick fix (any server's) | any |
 | `<leader>mg` | generate…: `:Spellbook new`, a generator's files | spellbook |
-| `<leader>mn` | next step: conjure writes one change here (normal and visual) | conjure |
+| `<leader>mn` | conjure (do the next step): conjure writes one change here (normal and visual) | conjure |
 | `<leader>mu` | undo the last change, whichever tool made it, and say which | conjure, lackey, spellbook |
 | `<leader>mw` | why is this flagged? scry's explanation of the finding on the line | scry |
 | `<leader>mq` | stop the running task | lackey |
@@ -125,10 +125,10 @@ product's name.
 | `<leader>msl` | list findings: scry's findings in the open files, in the quickfix list | scry |
 | `<leader>msc` | show the code the finding cites (**scry: Show code**) | scry |
 | **conjure** | | |
-| `<leader>mcn` | next step (**Conjure here**, normal and visual) | conjure |
+| `<leader>mcn` | conjure (do the next step) (**Conjure here**, normal and visual) | conjure |
 | `<leader>mct` | try the change again with more effort (**conjure: Try harder**) | conjure |
-| `<leader>mcu` | undo the change on this line (**conjure: Undo**) | conjure |
-| `<leader>mcw` | why this step (**conjure: Show why**) | conjure |
+| `<leader>mcu` | undo conjure's change on this line (**conjure: Undo**) | conjure |
+| `<leader>mcw` | why conjure made this change (**conjure: Show why**) | conjure |
 | **spellbook** | | |
 | `<leader>mbg` | generate… (`:Spellbook new`) | spellbook |
 | `<leader>mbf` | fix: the first spellbook fix on the line | spellbook |
@@ -177,7 +177,7 @@ display back):
 |---|---|---|
 | a hole | `◇` (`spellbook.signs.hole`), and the placeholder itself underlined | `SorcererHole` (`Special`), `SorcererHolePlaceholder` (`DiagnosticUnderlineHint`) |
 | a rule finding | `≡` (`spellbook.signs.rule`) | `SorcererRuleError`, `SorcererRuleWarn`, `SorcererRuleHint` by severity (`DiagnosticSign*`) |
-| a conjured change | `✦` (`conjure.sign`), its line number tinted | `SorcererConjured` (`DiagnosticSignOk`) |
+| a conjured change | `✦` (`conjure.sign`), its line number tinted; not underlined, as it is a record of what conjure wrote, not a problem | `SorcererConjured` (`DiagnosticSignOk`) |
 
 The plan float from `:Spellbook new` also colours each new file as its language, with the
 tree-sitter parser you have for it (a file whose language has no parser stays plain).
@@ -245,12 +245,12 @@ only the keys that work on what the cursor is on.
 │Fields     Name   Kind       Points to  Unique  Optional││                                    │
 │           title  text                  [x]     [ ]     ││                                    │
 │           owner  reference                     [ ]     ││                                    │
-│           + add a field (a)                            ││                                    │
+│           + add a row (a)                            ││                                    │
 │Page size  50                                           ││                                    │
 │                                                        ││                                    │
 │Problem: Choose what "owner" points to.                 ││                                    │
 ╰────────────────────────────────────────────────────────╯╰────────────────────────────────────╯
- i/Enter edit · c clear · Tab/h/l next cell · j/k row · a add a field · dd remove · C-s apply · …
+ i/Enter edit · c clear · Tab/h/l next cell · j/k row · a add a row · dd remove · C-s apply · …
 ```
 
 - **Generators.** The project's generators, the ones you applied lately in this project first
@@ -284,10 +284,10 @@ only the keys that work on what the cursor is on.
     flag, in the pack's words (`Name  Kind  Points to  Unique  Optional`). A cell that does not
     apply to its row (Points to on a text field, Unique on a reference) is blank and skipped.
     `<Tab>`, `h`/`l` and the arrows move cell to cell, then to the next row, then to
-    `+ add a field`, then to the next input; `j`/`k` move row to row. `<Space>` or `<CR>` toggles
-    a checkbox. `a` anywhere in the table, or `<CR>` on `+ add a field`, adds a row and walks it:
+    `+ add a row`, then to the next input; `j`/`k` move row to row. `<Space>` or `<CR>` toggles
+    a checkbox. `a` anywhere in the table, or `<CR>` on `+ add a row`, adds a row and walks it:
     type its Name, `<CR>` opens Kind, picking `reference` opens Points to's picker, and the cursor
-    then waits on `+ add a field` for the next one (`<CR>` again). Finishing an empty Name on a
+    then waits on `+ add a row` for the next one (`<CR>` again). Finishing an empty Name on a
     new row removes it and leaves the table. `dd` removes the row under the cursor. A row with a
     problem has its Name underlined. Columns are as wide as their widest cell and change only
     when you finish a cell.
@@ -305,7 +305,8 @@ only the keys that work on what the cursor is on.
   than applying. A `<C-s>` that waits for the plan is dropped by any change you make meanwhile.
 
 `<C-s>` in the form (or `<CR>` in the preview) applies, `<C-o>` opens the plan in the full review
-float (every new file's text, every hunk) to apply from there, `<Esc>` or `q` closes. (`<CR>` in
+float (every new file's text, every hunk) on top of the form, to apply from there with `<CR>` or
+go back to the form with `q`, `<Esc>` or `q` closes. (`<CR>` in
 the form edits, so applying has its own key there.) On a screen under 110 columns, with
 `spellbook.window = false`, or with a spellbook older than 0.9, `:Spellbook new` asks each input
 with `vim.ui.select` and `vim.ui.input` instead (so your picker plugin shows them; an enum that

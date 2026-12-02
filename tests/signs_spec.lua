@@ -253,6 +253,23 @@ describe("sorcerer.signs (scry's margin in code buffers)", function()
       assert.is_true(neovim_rows(buf)[3])
     end)
 
+    it("a conjured change is not underlined while its look is on; a rule finding still is", function()
+      local function underlined_rows(buf)
+        local underline_ns = vim.diagnostic.get_namespace(ns).user_data.underline_ns
+        local rows = {}
+        for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, underline_ns, 0, -1, {})) do rows[m[2]] = true end
+        return rows
+      end
+      local buf = code_buffer()
+      vim.diagnostic.config({ underline = true }, ns)
+      show(buf, { d(1, "spellbook", "some-rule", S.WARN), d(3, "conjure", "change") })
+      assert.is_true(underlined_rows(buf)[1])
+      assert.is_nil(underlined_rows(buf)[3])
+      signs.setup({}, { conjure = { sign = false } })
+      show(buf, { d(3, "conjure", "change") })
+      assert.is_true(underlined_rows(buf)[3])
+    end)
+
     it("glyphs can be set", function()
       signs.setup({}, { spellbook = { signs = { hole = "H", rule = "R" } }, conjure = { sign = "C" } })
       local buf = code_buffer()

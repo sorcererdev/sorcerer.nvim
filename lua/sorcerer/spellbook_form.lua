@@ -384,7 +384,7 @@ draw_table = function(drawn, form, input, label)
       stop(drawn, { from = cell.from, to = cell.to, input = input.name, what = "item", item = index, column = cell.column.name })
     end
   end
-  local add = indent .. "+ add a field (a)"
+  local add = indent .. "+ add a row (a)"
   put(drawn, add, { input = input.name, what = "add" })
   stop(drawn, { from = #indent, to = #add, input = input.name, what = "add" })
 end
@@ -812,13 +812,15 @@ function M.column(input, name)
   end
 end
 
--- The stop after AT in its row that still wants a value (Points to on a reference with none),
--- else the table's add line.
+-- The stop after AT in its row that still wants a value (Points to on a reference with none) or
+-- is a tick box that applies to the row (Unique after picking the kind `text`), else the table's
+-- add line. A tick box is a stop so the row is finished where it is, not from the line below.
 function M.next_needed(layout, form, input, at)
   local row = M.items(form, input)[at.item]
   local s = M.step(layout, at, 1)
   while s and s.input == at.input and s.what == "item" and s.item == at.item do
-    if row and M.needs_value(M.column(input, s.column), row) then return s end
+    local column = M.column(input, s.column)
+    if row and (M.needs_value(column, row) or (column.kind == "flag" and applies(column.flag, row))) then return s end
     s = M.step(layout, s, 1)
   end
   for _, add in ipairs(layout.stops) do

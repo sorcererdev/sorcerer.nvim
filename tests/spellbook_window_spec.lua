@@ -243,7 +243,7 @@ describe("sorcerer.spellbook_window", function()
     local _, row = line_of(form, "title")
     assert.truthy(row:find("text", 1, true))
     assert.truthy(row:find("[ ]", 1, true))
-    assert.truthy(line_of(form, "+ add a field (a)"))
+    assert.truthy(line_of(form, "+ add a row (a)"))
     -- the focused input's help under the form
     assert.truthy(line_of(form, "The feature it belongs to"))
     -- the plan gets every value of the form, the ones it made up too
@@ -337,7 +337,7 @@ describe("sorcerer.spellbook_window", function()
     cursor_on(form, win, "title")
     S.pickers({ 3, 2 }) -- reference, then projects
     feed("aproject<CR>")
-    S.wait(function() return focused() == "fields/add" end)
+    S.wait(function() return focused() == "fields/item/2/optional" end)
     -- a text cell that still wants a value: Kind picked, the next cell is reached in normal mode
     cursor_on(form, win, "project ", "Name")
     assert.is_nil(window.editing())
@@ -346,16 +346,16 @@ describe("sorcerer.spellbook_window", function()
     assert.equals("n", vim.fn.mode())
   end)
 
-  it("add a field starts insert on Name", function()
+  it("add a row starts insert on Name", function()
     start({ ["spellbook.form"] = shape_form() })
     local form, win = open_form("shape", "Fields")
-    cursor_on(form, win, "+ add a field")
+    cursor_on(form, win, "+ add a row")
     S.press(form, "a")
     assert.equals("name", window.editing())
     feed("<Esc>")
   end)
 
-  it("adding a field flows: Name, Enter opens Kind, reference opens Points to, then the add line", function()
+  it("adding a field flows: Name, Enter opens Kind, reference opens Points to, then the row's tick boxes", function()
     start({ ["spellbook.form"] = shape_form() })
     local form, win = open_form("shape", "Fields")
     cursor_on(form, win, "title")
@@ -368,16 +368,18 @@ describe("sorcerer.spellbook_window", function()
     -- arriving at Points to opens its picker: the features found, then any other name
     assert.equals("Points to", asked.select[2].prompt)
     assert.same({ "people", "projects", "other…" }, asked.select[2].shown)
-    S.wait(function() return focused() == "fields/add" end)
+    -- the row is finished where it is: Unique does not apply to a reference, Optional does
+    S.wait(function() return focused() == "fields/item/2/optional" end)
     S.wait(function() return last_given().fields == "title:text,project:ref:projects" end)
     -- the Kind cell shows the label's word, the text keeps the value
     local _, project = line_of(form, "project ")
     assert.truthy(project:find("project%s+reference%s+projects"), project)
-    -- Enter on the add line adds the next row; a picked text kind needs nothing more
+    -- Enter on the add line adds the next row; after a picked text kind, its Unique box
+    cursor_on(form, win, "+ add a row")
     asked = S.pickers({ 4 }) -- text
     feed("<CR>notes<CR>")
     S.wait(function() return #asked.select == 1 end)
-    S.wait(function() return focused() == "fields/add" end)
+    S.wait(function() return focused() == "fields/item/3/unique" end)
     S.wait(function() return last_given().fields == "title:text,project:ref:projects,notes:text" end)
   end)
 
@@ -503,7 +505,7 @@ describe("sorcerer.spellbook_window", function()
   it("Enter on an empty new Name removes the row and leaves the table", function()
     start({ ["spellbook.form"] = shape_form() })
     local form, win = open_form("shape", "Fields")
-    cursor_on(form, win, "+ add a field")
+    cursor_on(form, win, "+ add a row")
     local asked = S.pickers({})
     feed("<CR><CR>")
     S.wait(function() return focused() == "page_size/input" end)

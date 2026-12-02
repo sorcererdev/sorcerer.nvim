@@ -56,8 +56,8 @@ local function look_of(d)
 end
 
 -- Neovim's handler NAME, showing everything but what sorcerer draws itself: scry's findings
--- (while `scry.signs` is on) and, for the signs handler only, holes, rule findings and
--- conjured changes whose look is on. Wrapped once a session; turning a look off turns the
+-- (while `scry.signs` is on); for the signs handler, holes, rule findings and conjured changes
+-- whose look is on; for the underline handler, conjured changes whose look is on. Wrapped once a session; turning a look off turns the
 -- skipping off again.
 local wrapped = {}
 local function without_own(name)
@@ -68,7 +68,15 @@ local function without_own(name)
   h.show = function(namespace, bufnr, diagnostics, opts)
     local keep = {}
     for _, d in ipairs(diagnostics) do
-      local ours = (d.source == "scry" and M.enabled) or (name == "signs" and M.looks[look_of(d)])
+      local look = look_of(d)
+      -- A conjured change is a record of what conjure wrote (for undo and why), not a problem:
+      -- its `✦` is enough, and an underline would make finished code look wrong.
+      local ours
+      if name == "underline" then
+        ours = look == "conjured" and M.looks.conjured
+      else
+        ours = (d.source == "scry" and M.enabled) or (name == "signs" and M.looks[look])
+      end
       if not ours then table.insert(keep, d) end
     end
     return show(namespace, bufnr, keep, opts)
@@ -169,6 +177,7 @@ function M.setup(opts, all)
   M.set_highlights()
   without_own("signs")
   without_own("virtual_text")
+  without_own("underline")
   local group = vim.api.nvim_create_augroup("sorcerer_signs", { clear = true })
   vim.api.nvim_create_autocmd("DiagnosticChanged", { group = group, callback = function(a) M.place_signs(a.buf) end })
   vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = M.set_highlights })

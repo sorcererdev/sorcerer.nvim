@@ -684,6 +684,18 @@ describe("sorcerer.spellbook_plan", function()
     end
   end)
 
+  it("given a way back, q goes back instead of cancelling, and the title says so", function()
+    local plan = { id = "x", generator = "g", files = {}, holes = {} }
+    local went_back, applied = 0, 0
+    local buf = plan_mod.show(plan, function() applied = applied + 1 end, nil, function() went_back = went_back + 1 end)
+    local win = vim.fn.bufwinid(buf)
+    assert.equals(" spellbook: g · <CR> apply · q back ", vim.api.nvim_win_get_config(win).title[1][1])
+    vim.api.nvim_feedkeys("q", "x", false)
+    assert.equals(1, went_back)
+    assert.equals(0, applied)
+    assert.is_false(vim.api.nvim_win_is_valid(win))
+  end)
+
   it("a file is coloured as its language, inside its own section only", function()
     local buf, lines = shown({
       { path = "a.lua", status = "new", text = "local x = 1\n", lines = 1 },

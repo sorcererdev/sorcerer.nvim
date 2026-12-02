@@ -45,7 +45,7 @@ describe("sorcerer.keys", function()
 
   it("binds the common keys and each product's group under <leader>m", function()
     sorcerer.setup(both)
-    -- common: f fix this, g generate, n next step, u undo the last change
+    -- common: f fix this, g generate, n conjure (do the next step), u undo the last change
     for _, key in ipairs({ "f", "g", "n", "u", "cn", "ct", "cu", "cw", "bg", "bf", "bk", "bs", "bh" }) do
       assert.is_true(bound("<leader>m" .. key), key)
     end

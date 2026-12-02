@@ -30,20 +30,17 @@ function M.show(reply)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].modifiable = false
   vim.b[buf].spellbook_read = true
-  local widest = 0
-  for _, line in ipairs(lines) do widest = math.max(widest, vim.fn.strdisplaywidth(line)) end
   local title = M.title(reply)
-  local width = math.min(vim.o.columns - 6, math.max(widest + 2, vim.fn.strdisplaywidth(title) + 2, 40))
-  local height = math.max(1, math.min(#lines, vim.o.lines - 6))
+  local box = require("sorcerer.spellbook_box").now()
   local win = vim.api.nvim_open_win(buf, true, {
     relative = "editor",
     style = "minimal",
     border = "rounded",
     title = title,
-    width = width,
-    height = height,
-    row = math.floor((vim.o.lines - height) / 2) - 1,
-    col = math.floor((vim.o.columns - width) / 2),
+    width = box.width,
+    height = box.height,
+    row = box.row,
+    col = box.col,
   })
   local function close()
     if vim.api.nvim_win_is_valid(win) then vim.api.nvim_win_close(win, true) end
