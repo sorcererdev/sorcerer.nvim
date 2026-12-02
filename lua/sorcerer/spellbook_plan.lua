@@ -157,19 +157,18 @@ end
 function M.show(plan, on_apply, settled, on_back)
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
-  local count = M.draw(buf, plan)
-  local width = math.min(100, math.max(40, vim.o.columns - 6))
-  local height = math.max(3, math.min(count, vim.o.lines - 6))
+  M.draw(buf, plan)
+  local box = require("sorcerer.spellbook_box").now()
   local win = vim.api.nvim_open_win(buf, true, {
     relative = "editor",
     style = "minimal",
     border = "rounded",
     title = on_back and M.title(plan, settled):gsub("q cancel $", "q back ") or M.title(plan, settled),
     zindex = 60,
-    width = width,
-    height = height,
-    row = math.floor((vim.o.lines - height) / 2) - 1,
-    col = math.floor((vim.o.columns - width) / 2),
+    width = box.width,
+    height = box.height,
+    row = box.row,
+    col = box.col,
   })
   local function close()
     if vim.api.nvim_win_is_valid(win) then vim.api.nvim_win_close(win, true) end

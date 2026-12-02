@@ -83,19 +83,20 @@ local function here_in(root)
   return name:sub(#root + 2)
 end
 
--- Where each pane goes for COUNT generators: the generators across the top, as tall as the list
--- up to a third of the space; the form and the preview side by side under them, the form a little
--- narrower; the key line at the bottom. With 160 columns, 40 lines and 22 generators: the list is
--- 11 lines (it scrolls), the form 69 columns and the preview 85, both 21 lines.
-local function geometry(count)
-  local width = math.min(vim.o.columns - 4, 200)
-  local height = math.max(14, math.min(vim.o.lines - 6, 40))
-  local list_height = math.max(4, math.min(count + 1, math.floor(height / 3)))
+-- Where each pane goes, filling the box every spellbook float takes (spellbook_box.lua): the
+-- generators across the top, a third of the height (the list scrolls); the form and the preview
+-- side by side under them, the form a little narrower; the key line at the bottom. The sizes come
+-- from the editor alone, so the panes stay put whatever they show. In a 160 × 48 editor the box is
+-- 150 × 40: the list is 13 lines, the form 66 columns and the preview 82, both 24 lines.
+local function geometry()
+  local box = require("sorcerer.spellbook_box").now()
+  -- The key line sits under the bordered panes, outside any border: one line less for them.
+  local width, height = box.width, box.height - 1
+  local list_height = math.max(4, math.floor(height / 3))
   local below = height - list_height - 2
   local form_width = math.max(46, math.floor((width - 2) * 0.45))
   local preview_width = math.max(20, width - form_width - 2)
-  local row = math.max(0, math.floor((vim.o.lines - height - 3) / 2))
-  local col = math.max(0, math.floor((vim.o.columns - width) / 2))
+  local row, col = box.row, box.col
   local below_row = row + list_height + 2
   return {
     generators = { row = row, col = col, width = width, height = list_height },
@@ -109,7 +110,7 @@ local TITLES = { generators = " generators ", form = " form ", preview = " previ
 
 -- Open the four floats of STATE: a scratch buffer each, marked with its pane's name.
 local function open_panes(state)
-  for name, place in pairs(geometry(#state.generators)) do
+  for name, place in pairs(geometry()) do
     local buf = vim.api.nvim_create_buf(false, true)
     vim.bo[buf].bufhidden = "wipe"
     vim.b[buf].spellbook_pane = name

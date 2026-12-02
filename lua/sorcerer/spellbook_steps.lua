@@ -98,14 +98,10 @@ local function draw(state)
   for _, row in ipairs(dim_rows) do
     vim.api.nvim_buf_set_extmark(buf, ns, row - 1, 0, { line_hl_group = "Comment" })
   end
-  local width = 40
-  for _, line in ipairs(lines) do width = math.max(width, vim.fn.strdisplaywidth(line) + 2) end
-  width = math.min(width, vim.o.columns - 4)
+  local box = require("sorcerer.spellbook_box").now()
   local config = vim.api.nvim_win_get_config(state.win)
-  config.width, config.height = width, #lines
+  config.width, config.height, config.row, config.col = box.width, box.height, box.row, box.col
   config.title = " " .. (state.reply.name or state.reply.sequence or "Sequence") .. " "
-  config.row = math.max(0, math.floor((vim.o.lines - #lines) / 2) - 1)
-  config.col = math.max(0, math.floor((vim.o.columns - width) / 2))
   vim.api.nvim_win_set_config(state.win, config)
 end
 
