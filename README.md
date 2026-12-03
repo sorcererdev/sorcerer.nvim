@@ -60,7 +60,11 @@ require("sorcerer").setup({
     -- a glyph per issue type (any other type gets •); false leaves scry's
     -- diagnostics to Neovim's own signs and virtual text
     signs = { bug = "!", assumption = "?", convention = "§", design = "~" },
-    -- a bug's first sentence at the end of its line
+    -- every finding's first sentence at the end of its line, in its own highlight
+    -- per type (SorcererBugText, SorcererAssumptionText, SorcererConventionText,
+    -- SorcererText); false turns them all off
+    text = true,
+    -- false drops the words of bugs only (older option; `text` covers every type)
     bug_text = true,
   },
   -- conjure (below) is off until you turn it on
@@ -74,8 +78,9 @@ require("sorcerer").setup({
 
 - Save a file in a project (a folder with `.sorcerer/`, else a git repository) and scry
   reviews the changed units. A finding is a diagnostic on its line (source `scry`, errors for
-  bugs, warnings for the rest), with a sign and a tinted line number per issue type. A bug
-  also says its first sentence at the end of its line. A finding whose code changed since the
+  bugs, warnings for the rest), with a sign and a tinted line number per issue type. Each
+  finding also says its first sentence at the end of its line, in a highlight of its own per
+  type, drawn by sorcerer so another tool's message on the same line cannot replace it. A finding whose code changed since the
   review is dimmed.
 - The first time a project's own config asks for something that runs code, scry asks whether
   to trust the project. Answer in the prompt Neovim shows.
