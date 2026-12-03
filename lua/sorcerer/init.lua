@@ -11,7 +11,11 @@ M.defaults = {
     cmd = { "scry", "lsp" },
     -- a glyph per issue type; false leaves scry's diagnostics to Neovim's own display
     signs = { bug = "!", assumption = "?", convention = "§", design = "~" },
-    -- a bug's first sentence at the end of its line
+    -- every finding's first sentence at the end of its line, in its own highlight
+    -- per type (SorcererBugText, SorcererAssumptionText, SorcererConventionText,
+    -- SorcererText); false turns them all off
+    text = true,
+    -- false drops the words of bugs only (older option; `text` covers every type)
     bug_text = true,
   },
   -- off by default: a scry user without conjure installed sees no start error
