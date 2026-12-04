@@ -442,7 +442,9 @@ describe("status buffer", function()
     open_status()
     vim.api.nvim_set_current_win(work_win)
     status.after_apply(S.clients()[1], { from = { root = "Workout", flow = "aggregate", step = 3, trusted = true }, holes_left = 2 })
-    S.wait(function() return #S.logged(log, "spellbook.status") == 2 end)
+    -- Three asks reach the server (entering the status window redraws it, then the open asks), so a
+    -- poll that waits for exactly 2 can miss it; the cursor waits below are the real condition.
+    S.wait(function() return #S.logged(log, "spellbook.status") >= 2 end)
     local _, win = status.pane()
     S.wait(function() return vim.api.nvim_get_current_win() == win and row_of("refuse_log_set") ~= nil end)
     S.wait(function() return vim.api.nvim_win_get_cursor(win)[1] == row_of("refuse_log_set") end)
