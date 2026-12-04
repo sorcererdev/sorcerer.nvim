@@ -133,7 +133,8 @@ closed without saving says its change is lost); and the **Journal**, every entry
 folded when they do not fit. Nothing is cut off: `zo` opens a fold and `J` opens the whole
 journal file. Keys: `<CR>` open the file at its first changed line, `d` its diff, `s` save it,
 `S` save every file not saved, `a` the question, `J` the journal, `x` stop the task, `q` close.
-It is redrawn on every change and keeps the cursor on the same file or step.
+`s` and `S` write as **Keep this task** does (the same `save`): only buffers with unsaved text,
+never a file closed unsaved, and a task waiting on its question keeps waiting. It is redrawn on every change and keeps the cursor on the same file or step.
 
 ## Keys
 

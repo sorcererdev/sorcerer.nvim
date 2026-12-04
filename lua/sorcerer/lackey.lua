@@ -18,7 +18,7 @@
 --     whole state, drawn as the corner line (corner.lua) and in the task buffer (task_buffer.lua);
 --   * `sorcerer/save` { uris }: *Keep this task* asks you to save the files the task wrote;
 --     each listed buffer that is loaded and has unsaved text is written, no other (lackey never
---     saves by itself).
+--     saves by itself). The task buffer's `s` and `S` save the same way.
 -- Everything else (marks, code actions, the picker, edits) is Neovim's own.
 local M = {}
 
@@ -134,13 +134,18 @@ function M.note(result)
 end
 
 -- Write each buffer RESULT.uris lists that is loaded and has unsaved text, and no other.
+-- Returns how many were written (0 when none had unsaved text). The task buffer's `s` and `S`
+-- save through it too, so they and *Keep this task* write the same buffers.
 function M.save(result)
+  local written = 0
   for _, uri in ipairs(result and result.uris or {}) do
     local buf = loaded_buffer(uri)
     if buf and vim.bo[buf].modified then
       vim.api.nvim_buf_call(buf, function() vim.cmd("silent update") end)
+      written = written + 1
     end
   end
+  return written
 end
 
 -- The file before the task against the live buffer, in diff mode, side by side.

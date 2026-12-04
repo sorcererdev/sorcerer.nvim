@@ -262,8 +262,32 @@ describe("sorcerer.task_buffer", function()
     assert.is_true(vim.bo[vim.fn.bufnr(root .. "/models/refund.py")].modified, "a saved file is not written again")
   end)
 
+  it("S writes what Keep this task's sorcerer/save writes: the unsaved files with unsaved text", function()
+    local c = started()
+    for _, name in ipairs({ "invoice.py", "refund.py" }) do vim.cmd.edit(root .. "/models/" .. name) end
+    local function change_all()
+      for _, name in ipairs({ "order.py", "invoice.py", "refund.py" }) do
+        vim.api.nvim_buf_set_lines(vim.fn.bufnr(root .. "/models/" .. name), 0, 1, false, { "a = " .. math.random(1000) })
+      end
+    end
+    local function modified()
+      return vim.tbl_map(function(name) return vim.bo[vim.fn.bufnr(root .. "/models/" .. name)].modified end, { "order.py", "invoice.py", "refund.py" })
+    end
+    open_it(task({ files = { file("order.py", "unsaved"), file("invoice.py", "unsaved"), file("refund.py", "saved"), file("lost.py", "closedUnsaved") } }))
+    -- what Keep this task asks for: the files not saved, the lost one left out
+    change_all()
+    c.handlers["sorcerer/save"](nil, { uris = { uri("order.py"), uri("invoice.py") } }, { client_id = c.id })
+    local by_keep = modified()
+    change_all()
+    vim.api.nvim_set_current_win(task_buffer.window())
+    press("S")
+    assert.same(by_keep, modified())
+    assert.same({ false, false, true }, modified())
+  end)
+
   it("says a file closed unsaved has nothing to save, and s writes nothing there", function()
     local c = started()
+    vim.api.nvim_buf_set_lines(vim.fn.bufnr(root .. "/models/order.py"), 0, 1, false, { "a = 99" })
     local buf = open_it(task({ files = { file("order.py", "unsaved"), file("invoice.py", "closedUnsaved") } }))
     assert.matches("✗ models/invoice.py +%+12 −4 +closed unsaved: the task's change is lost", text_of(buf))
     assert.matches("Files  2 touched · 1 not saved", text_of(buf), "a lost write is not counted as not saved")

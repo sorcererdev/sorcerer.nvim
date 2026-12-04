@@ -439,14 +439,6 @@ local function diff_here(state)
   run("lackey.showDiff", { state.view.task, vim.uri_to_fname(file.uri) })
 end
 
--- Writes the buffer of FILE. Returns whether it was written.
-local function write_file(file)
-  local buf = vim.fn.bufnr(vim.uri_to_fname(file.uri))
-  if buf < 1 or not vim.api.nvim_buf_is_loaded(buf) then return false end
-  vim.api.nvim_buf_call(buf, function() vim.cmd("silent write") end)
-  return true
-end
-
 -- `s`: saves the file under the cursor, an ordinary save. A file closed unsaved has no buffer.
 local function save_here(state)
   local file = file_here(state)
@@ -455,16 +447,17 @@ local function save_here(state)
     return say("lackey: " .. file.relative .. " was closed without saving: the task's change is lost, there is nothing to save")
   end
   if file.saved == "saved" then return say("lackey: " .. file.relative .. " is saved") end
-  if not write_file(file) then say("lackey: " .. file.relative .. " is not open in the editor", vim.log.levels.WARN) end
+  if require("sorcerer.lackey").save({ uris = { file.uri } }) == 0 then
+    say("lackey: " .. file.relative .. " has no unsaved text open in the editor", vim.log.levels.WARN)
+  end
 end
 
--- `S`: saves every file of the task that is not saved.
+-- `S`: saves every file of the task that is not saved, as *Keep this task* does (a file closed
+-- unsaved has nothing to save; a task waiting on its question keeps waiting).
 local function save_all(state)
-  local saved = 0
-  for _, file in ipairs(state.view.files or {}) do
-    if file.saved == "unsaved" and write_file(file) then saved = saved + 1 end
-  end
-  if saved == 0 then say("lackey: no file to save") end
+  local unsaved = vim.tbl_filter(function(file) return file.saved == "unsaved" end, state.view.files or {})
+  local uris = vim.tbl_map(function(file) return file.uri end, unsaved)
+  if require("sorcerer.lackey").save({ uris = uris }) == 0 then say("lackey: no file to save") end
 end
 
 -- `J`: the whole journal file.
