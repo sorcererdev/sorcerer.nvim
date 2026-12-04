@@ -17,6 +17,8 @@
 # message) and only then answers the command, as the real spellbook does. When the client's initializationOptions say
 # drawsWorking, a save also sends sorcerer/working with the file's first line before the
 # progress begins, and an empty list 1.5 s after it, before the progress ends.
+# A lackey.goToQuestion, when $FAKE_LSP_REPLIES/window_showDocument.json exists, sends the server
+# request window/showDocument with that file's params (the real server's jump) before answering.
 # $FAKE_LSP_COMMANDS (comma separated) replaces the commands it announces, so a test can say
 # it serves spellbook.form. A spellbook.form is answered from
 # $FAKE_LSP_REPLIES/spellbook_form_by_given.json when it exists: a list of {"given": {...},
@@ -205,4 +207,6 @@ while True:
                 answer = read()
                 if answer.get("id") == "srv-edit" and "method" not in answer:
                     break
+        if method == "workspace/executeCommand" and msg["params"]["command"] == "lackey.goToQuestion" and canned("window_showDocument.json"):
+            send({"jsonrpc": "2.0", "id": "srv-show", "method": "window/showDocument", "params": canned("window_showDocument.json")})
         send({"jsonrpc": "2.0", "id": msg["id"], "result": reply_for(method, msg["params"])})

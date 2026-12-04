@@ -304,18 +304,32 @@ describe("sorcerer.task_buffer", function()
     assert.is_not_nil(c)
   end)
 
-  it("a jumps to the question's file and line", function()
+  for _, where in ipairs({ "inline", "in the task's note" }) do
+    it("a runs the command <leader>mlr runs, from the window that shows code, for a question " .. where, function()
+      started()
+      local in_note = where ~= "inline"
+      open_it(task({ question = { text = "Rename the table too?", uri = uri("refund.py"), line = 3, inNote = in_note } }))
+      -- the answer line the real server puts the cursor on (0-based line 4, column 0)
+      local at = { line = 4, character = 0 }
+      vim.fn.writefile({ vim.json.encode({ uri = uri("refund.py"), takeFocus = true, selection = { start = at, ["end"] = at } }) },
+        vim.env.FAKE_LSP_REPLIES .. "/window_showDocument.json")
+      local code_window = vim.fn.win_getid(vim.fn.winnr("#"))
+      vim.api.nvim_set_current_win(task_buffer.window())
+      press("a")
+      wait(function() return #commands_run("lackey.goToQuestion") == 1 end)
+      wait(function() return vim.api.nvim_buf_get_name(0) == root .. "/models/refund.py" end)
+      assert.equals(5, vim.api.nvim_win_get_cursor(0)[1], "the cursor is on the answer line")
+      assert.equals(code_window, vim.api.nvim_get_current_win(), "the jump is made in the code window")
+    end)
+  end
+
+  it("a with no open question says so and runs nothing", function()
     started()
-    local buf = open_it(task({ question = { text = "Rename the table too?", uri = uri("refund.py"), line = 3, inNote = false } }))
+    open_it(task())
     vim.api.nvim_set_current_win(task_buffer.window())
-    press("a")
-    assert.equals(root .. "/models/refund.py", vim.api.nvim_buf_get_name(0))
-    assert.equals(4, vim.api.nvim_win_get_cursor(0)[1])
-    vim.api.nvim_set_current_win(task_buffer.window())
-    sent(clients()[1], task())
     press("a")
     assert.matches("no open question", said[#said])
-    assert.is_not_nil(buf)
+    assert.equals(0, #commands_run("lackey.goToQuestion"))
   end)
 
   it("J runs Show journal and x runs Stop this task, for the task shown", function()
