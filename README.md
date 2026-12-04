@@ -117,8 +117,9 @@ one line at the bottom right of the editor, wherever you are working:
 ```
 
 The server writes the sentence (the step count, what it does, the spend) and sends it as
-`sorcerer/task`; the plugin adds the clock, ticked once a second, and the key that shows the
-task. The line never takes the cursor, is cut on the left when the editor is narrow, turns to
+`sorcerer/task`; the plugin adds the clock, ticked once a second while the agent runs (a resumed
+task's counts its earlier runs; one waiting on its question stands still), and the key that shows
+the task. The line never takes the cursor, is cut on the left when the editor is narrow, turns to
 `SorcererCornerWaiting` (linked to `WarningMsg`) while the task waits for your answer, and is
 gone when the task ends; its own highlight is `SorcererCorner` (linked to `Comment`). `working
 = { corner = false }` in setup turns it off.

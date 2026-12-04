@@ -5,8 +5,8 @@
 --
 -- It is drawn from the server's `sorcerer/task` (the task's whole state; lackey's internals
 -- book, "The server", has the message). The server writes the sentence; this file adds the
--- title in front, the clock (ticked here once a second from `startedAt`, plus a resumed task's
--- `earlierSeconds`) and the key that shows the task behind, and picks the colour:
+-- title in front, the clock (ticked here once a second from `startedAt` while the agent runs,
+-- plus a resumed task's `earlierSeconds`) and the key that shows the task behind, and picks the colour:
 -- `SorcererCorner` (linked to `Comment`), `SorcererCornerWaiting` (linked to `WarningMsg`)
 -- while the task waits for your answer. The line is gone when the task ends (`standing` is
 -- `ended`) or the server exits.
@@ -49,11 +49,14 @@ local function clock_text(seconds)
 end
 
 -- The corner line of task VIEW at NOW (seconds since the epoch), without the cut: the title, the
--- server's sentence, the clock and the key that shows the task (when it is bound).
+-- server's sentence, the clock and the key that shows the task (when it is bound). The clock
+-- ticks from this run's `startedAt` only while the agent runs (`state` running or asking); a task
+-- waiting on its question shows `earlierSeconds`, every run's, standing still.
 -- Example: 252 s after its start, `⟳ lackey: rename Order · 5 of 16 · $0.61 · 4m12s · <leader>mlt`.
 function M.text(view, now)
   local started = epoch_seconds(view.startedAt) or now
-  local seconds = (tonumber(view.earlierSeconds) or 0) + math.max(0, now - started)
+  local runs = view.state == "running" or view.state == "asking"
+  local seconds = (tonumber(view.earlierSeconds) or 0) + (runs and math.max(0, now - started) or 0)
   local parts = { "⟳ lackey: " .. (view.title or ""), view.text, clock_text(seconds) }
   local key = require("sorcerer.keys").lhs("lackey_task")
   if key then table.insert(parts, key) end
