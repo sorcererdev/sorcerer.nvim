@@ -73,6 +73,7 @@ function M.setup(opts)
   require("sorcerer.signs").setup(M.opts.scry, M.opts)
   require("sorcerer.working").setup(M.opts.working)
   require("sorcerer.corner").setup(M.opts.working)
+  require("sorcerer.task_buffer").setup()
   -- the keys before the servers start: lackey tells its server the open-answer key
   require("sorcerer.keys").setup(M.opts)
   -- what conjure, lackey and spellbook change, so the undo key undoes the latest

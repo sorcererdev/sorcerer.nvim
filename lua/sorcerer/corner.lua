@@ -42,22 +42,27 @@ local function epoch_seconds(iso)
 end
 
 -- A time as lackey writes it: `9s`, `4m12s`.
-local function clock_text(seconds)
+function M.clock_text(seconds)
   local minutes = math.floor(seconds / 60)
   if minutes == 0 then return seconds .. "s" end
   return string.format("%dm%02ds", minutes, seconds % 60)
 end
 
--- The corner line of task VIEW at NOW (seconds since the epoch), without the cut: the title, the
--- server's sentence, the clock and the key that shows the task (when it is bound). The clock
--- ticks from this run's `startedAt` only while the agent runs (`state` running or asking); a task
--- waiting on its question shows `earlierSeconds`, every run's, standing still.
--- Example: 252 s after its start, `⟳ lackey: rename Order · 5 of 16 · $0.61 · 4m12s · <leader>mlt`.
-function M.text(view, now)
+-- The clock of task VIEW at NOW (seconds since the epoch): `4m12s`. It ticks from this run's
+-- `startedAt` only while the agent runs (`state` running or asking); a task waiting on its
+-- question shows `earlierSeconds`, every run's, standing still.
+function M.clock(view, now)
   local started = epoch_seconds(view.startedAt) or now
   local runs = view.state == "running" or view.state == "asking"
   local seconds = (tonumber(view.earlierSeconds) or 0) + (runs and math.max(0, now - started) or 0)
-  local parts = { "⟳ lackey: " .. (view.title or ""), view.text, clock_text(seconds) }
+  return M.clock_text(seconds)
+end
+
+-- The corner line of task VIEW at NOW (seconds since the epoch), without the cut: the title, the
+-- server's sentence, the clock (`M.clock`) and the key that shows the task (when it is bound).
+-- Example: 252 s after its start, `⟳ lackey: rename Order · 5 of 16 · $0.61 · 4m12s · <leader>mlt`.
+function M.text(view, now)
+  local parts = { "⟳ lackey: " .. (view.title or ""), view.text, M.clock(view, now) }
   local key = require("sorcerer.keys").lhs("lackey_task")
   if key then table.insert(parts, key) end
   return table.concat(vim.tbl_filter(function(part) return part and part ~= "" end, parts), " · ")
@@ -120,6 +125,8 @@ local function draw()
   if not buf or not vim.api.nvim_buf_is_valid(buf) then
     buf = vim.api.nvim_create_buf(false, true)
     vim.bo[buf].bufhidden = "wipe"
+    -- a click on the line shows the task, where the float takes clicks without the focus
+    vim.keymap.set("n", "<LeftMouse>", function() require("sorcerer.task_buffer").open() end, { buffer = buf })
   end
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, { text })
   local config = float_config(vim.fn.strdisplaywidth(text))

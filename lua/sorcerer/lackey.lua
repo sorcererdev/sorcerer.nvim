@@ -15,7 +15,7 @@
 --   * `sorcerer/showDiff` { uri, before, title }: the file before the task against now, a
 --     scratch buffer and the live one side by side in diff mode, in a tab of their own;
 --   * `sorcerer/task` { task, title, state, standing, text, startedAt, … }: the running task's
---     whole state, drawn as the corner line (corner.lua).
+--     whole state, drawn as the corner line (corner.lua) and in the task buffer (task_buffer.lua).
 -- Everything else (marks, code actions, the picker, edits) is Neovim's own.
 local M = {}
 
@@ -41,7 +41,10 @@ function M.client_config()
   config.handlers["sorcerer/ghost"] = function(_, result) M.ghost(result) end
   config.handlers["sorcerer/note"] = function(_, result) M.note(result) end
   config.handlers["sorcerer/showDiff"] = function(_, result) M.show_diff(result) end
-  config.handlers["sorcerer/task"] = function(_, result) require("sorcerer.corner").show(result) end
+  config.handlers["sorcerer/task"] = function(_, result)
+    require("sorcerer.corner").show(result)
+    require("sorcerer.task_buffer").update(result)
+  end
   -- a server that exits mid-task says no more: its corner line goes with its marks
   local working_exit = config.on_exit
   config.on_exit = function(code, signal, client_id)
@@ -152,21 +155,10 @@ function M.show_diff(result)
   vim.cmd("diffthis")
 end
 
--- Show task: the task's state, asked of the server (`lackey.taskState`), said in one line
--- (`lackey: rename Order · 5 of 16 · writing invoice.py · $0.61 · 4m12s`); `lackey: no task`
--- when nothing runs and nothing is marked. The task buffer will take this key's place.
+-- Show task: the task buffer (task_buffer.lua), on the task the server holds; `lackey: no task`
+-- when nothing runs and nothing is marked.
 function M.show_task()
-  local client = vim.lsp.get_clients({ bufnr = 0, name = "lackey" })[1] or vim.lsp.get_clients({ name = "lackey" })[1]
-  if not client then return vim.notify("lackey: no task", vim.log.levels.INFO) end
-  local params = { command = "lackey.taskState", arguments = {} }
-  local function said(_, view)
-    if type(view) ~= "table" then return vim.notify("lackey: no task", vim.log.levels.INFO) end
-    local line = require("sorcerer.corner").text(view, os.time()):gsub("^⟳ ", "")
-    if view.standing == "ended" then line = view.text end
-    vim.notify(line, vim.log.levels.INFO)
-  end
-  if vim.fn.has("nvim-0.11") == 1 then return client:request("workspace/executeCommand", params, said, 0) end
-  return client.request("workspace/executeCommand", params, said, 0)
+  require("sorcerer.task_buffer").open()
 end
 
 -- "lackey: <message>" while a task runs, else "".
