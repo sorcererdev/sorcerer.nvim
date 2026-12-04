@@ -25,7 +25,7 @@ local function stop_all()
 end
 
 local function unmap_all()
-  for _, key in ipairs({ "a", "q", "u", "f", "la", "lq", "ld", "lz", "lj", "lo", "lx", "ll" }) do pcall(vim.keymap.del, "n", "<leader>m" .. key) end
+  for _, key in ipairs({ "a", "q", "u", "f", "la", "lq", "ld", "lz", "lj", "lo", "lx", "ll", "lt" }) do pcall(vim.keymap.del, "n", "<leader>m" .. key) end
 end
 
 local function started()
@@ -65,7 +65,7 @@ describe("sorcerer.lackey", function()
     assert.equals(root, c.config.root_dir)
     assert.equals(0, c.config.flags.debounce_text_changes)
     assert.equals(true, c.config.init_options.drawsWorking)
-    assert.same({ "sorcerer/ghost", "sorcerer/note", "sorcerer/showDiff" }, c.config.init_options.handles)
+    assert.same({ "sorcerer/ghost", "sorcerer/note", "sorcerer/showDiff", "sorcerer/task" }, c.config.init_options.handles)
     -- the open-answer key, so a long answer's mark names it
     assert.same({ openAnswer = "<leader>mlo" }, c.config.init_options.keys)
   end)
@@ -169,7 +169,7 @@ describe("sorcerer.lackey", function()
   end)
 
   it("binds its keys under <leader>ml, and do this and stop under <leader>m, when it is on", function()
-    for _, key in ipairs({ "a", "q", "u", "la", "lq", "ld", "lz", "lj", "lo", "lx", "ll" }) do assert.truthy(vim.fn.maparg("<leader>m" .. key, "n") ~= "", key) end
+    for _, key in ipairs({ "a", "q", "u", "la", "lq", "ld", "lz", "lj", "lo", "lx", "ll", "lt" }) do assert.truthy(vim.fn.maparg("<leader>m" .. key, "n") ~= "", key) end
     assert.equals("<leader>ma", keys.lhs("do"))
     assert.equals("<leader>mla", keys.lhs("lackey_do"))
     assert.equals("<leader>mll", keys.lhs("lackey_label"))
@@ -265,5 +265,26 @@ describe("sorcerer.lackey", function()
     assert.equals("lackey: refuse late cancellations · reading a.py · $0.00", sorcerer.status())
     vim.api.nvim_exec_autocmds("LspProgress", { data = { client_id = c.id, params = { token = "t", value = { kind = "end" } } } })
     assert.equals("", sorcerer.status())
+  end)
+  it("<leader>mlt says the task the server holds, or that there is none", function()
+    vim.env.FAKE_LSP_REPLIES = vim.fn.tempname()
+    vim.fn.mkdir(vim.env.FAKE_LSP_REPLIES, "p")
+    started()
+    local said
+    local real = vim.notify
+    vim.notify = function(msg) said = msg end
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<leader>mlt", true, false, true), "x", false)
+    wait(function() return said ~= nil end)
+    assert.equals("lackey: no task", said)
+    vim.fn.writefile({ vim.json.encode({
+      task = "t7", title = "rename Order", state = "running", standing = "working", text = "5 of 16 · $0.61",
+      startedAt = os.date("!%Y-%m-%dT%H:%M:%SZ", os.time() - 3), earlierSeconds = 0,
+    }) }, vim.env.FAKE_LSP_REPLIES .. "/workspace_executeCommand_lackey.taskState.json")
+    said = nil
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<leader>mlt", true, false, true), "x", false)
+    wait(function() return said ~= nil end)
+    vim.notify = real
+    vim.env.FAKE_LSP_REPLIES = nil
+    assert.matches("^lackey: rename Order · 5 of 16 · %$0.61 · [34]s · <leader>mlt$", said)
   end)
 end)

@@ -49,8 +49,9 @@ M.defaults = {
     status = { position = "bottom", size = 15 },
   },
   -- the grey `⟳ … working` text at the end of a line a server works on: its `⟳` spins (one
-  -- 90 ms timer while anything is drawn); false keeps it still
-  working = { animate = true },
+  -- 90 ms timer while anything is drawn); false keeps it still. `corner`: while lackey runs a
+  -- task, one line at the bottom right says what it does (corner.lua); false draws none
+  working = { animate = true, corner = true },
   -- the code-action menu lists the preferred quick fixes first (a spellbook rule's fix), then the
   -- other quick fixes, then the rest, as VS Code does; false leaves Neovim's order
   fixes_first = true,
@@ -71,6 +72,7 @@ function M.setup(opts)
   if opts and opts.conjure and opts.conjure.sign == false then M.opts.conjure.sign = false end
   require("sorcerer.signs").setup(M.opts.scry, M.opts)
   require("sorcerer.working").setup(M.opts.working)
+  require("sorcerer.corner").setup(M.opts.working)
   -- the keys before the servers start: lackey tells its server the open-answer key
   require("sorcerer.keys").setup(M.opts)
   -- what conjure, lackey and spellbook change, so the undo key undoes the latest
