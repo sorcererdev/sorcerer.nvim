@@ -471,12 +471,15 @@ local function stop_here(state)
   say("lackey: this task is not running")
 end
 
--- `a`: the open question, where it is.
+-- `a`: the open question, where you type the answer. It runs the server's `lackey.goToQuestion`,
+-- the command `<leader>mlr` runs, so both land on the same line (the empty answer line under an
+-- inline question, or in the task's note), in the window that shows code.
 function M.go_to_question()
   local state = current
   local question = state and state.view and state.view.question
   if type(question) ~= "table" then return say("lackey: no open question") end
-  open_at(state, question.uri, question.line)
+  vim.api.nvim_set_current_win(work_window(state))
+  run("lackey.goToQuestion", {})
 end
 
 local function bind_keys(state)
