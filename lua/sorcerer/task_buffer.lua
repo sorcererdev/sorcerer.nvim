@@ -69,13 +69,20 @@ local function state_text(view)
   return view.state or ""
 end
 
+-- The spend against the cap, and how it was counted: `$0.61 of $2.00`, or
+-- `$0.61 of $2.00 (price unknown, counted high)` while a model the task used has no known price,
+-- so lackey counts its calls at the dearest known one.
+local function spend_text(view)
+  local spend = ("$%.2f of $%.2f"):format(view.spentUsd, view.capUsd)
+  if view.pricing == "unknownCountedHigh" then return spend .. " (price unknown, counted high)" end
+  return spend
+end
+
 -- The right of the header at the time NOW (seconds since the epoch).
 -- Example: `running · 4m12s · $0.61 of $2.00`.
 local function header_right(view, now)
   local parts = { state_text(view), require("sorcerer.corner").clock(view, now) }
-  if view.spentUsd and view.capUsd then
-    table.insert(parts, ("$%.2f of $%.2f"):format(view.spentUsd, view.capUsd))
-  end
+  if view.spentUsd and view.capUsd then table.insert(parts, spend_text(view)) end
   return table.concat(parts, " · ")
 end
 
