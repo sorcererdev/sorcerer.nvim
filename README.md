@@ -93,9 +93,11 @@ require("sorcerer").setup({
 ## Status line
 
 `require("sorcerer").status()` returns `"scry: reviewing 2 units"` while scry reviews and
-`""` otherwise. For example, in lualine: `lualine_x = { require("sorcerer").status }`.
-A failed review ends with `review failed, see "scry log"`, shown by your own progress display
-(fidget, `vim.lsp.status()`).
+`""` otherwise; while lackey runs a task, its sentence (`lackey: rename Order · 5 of 16 ·
+writing invoice.py · $0.61 · 4m12s`). For example, in lualine: `lualine_x = {
+require("sorcerer").status }`. A failed review ends with `review failed, see "scry log"`, shown
+by your own progress display (fidget, `vim.lsp.status()`). You need none of this for lackey's
+task: the corner line below says it without a status line.
 
 ## Work in progress
 
@@ -106,6 +108,21 @@ only buffers a window shows); `working = { animate = false }` in setup keeps it 
 `sorcerer/working` notification (the plugin tells the server at start that it draws it), moves
 with the line as you edit, and goes when the work ends or the server exits. Its highlight is
 `SorcererWorking` (linked to `Comment`; set your own to change it). The status line stays.
+
+While lackey runs a task, or the task waits for you, the **corner line** says what it does, in
+one line at the bottom right of the editor, wherever you are working:
+
+```
+⟳ lackey: rename Order to Purchase · 5 of 16 · writing invoice.py (212 lines) · $0.61 · 4m12s · <leader>mlt
+```
+
+The server writes the sentence (the step count, what it does, the spend) and sends it as
+`sorcerer/task`; the plugin adds the clock, ticked once a second while the agent runs (a resumed
+task's counts its earlier runs; one waiting on its question stands still), and the key that shows
+the task. The line never takes the cursor, is cut on the left when the editor is narrow, turns to
+`SorcererCornerWaiting` (linked to `WarningMsg`) while the task waits for your answer, and is
+gone when the task ends; its own highlight is `SorcererCorner` (linked to `Comment`). `working
+= { corner = false }` in setup turns it off.
 
 ## Keys
 
@@ -151,6 +168,7 @@ product's name.
 | `<leader>mlo` | open the answer: the note Jev placed an answer in, beside your code | lackey |
 | `<leader>mlx` | dismiss lackey's answer or verdict on the line | lackey |
 | `<leader>mll` | label what you wrote: a question, a claim, an instruction, or nothing | lackey |
+| `<leader>mlt` | show the task: what the running task (or the last one still marked) does now, or `lackey: no task` | lackey |
 
 A key that names an action runs that code action on the cursor's line, so a line offers what it
 always did. **Undo the last change** remembers what conjure, lackey and spellbook changed (each
@@ -166,7 +184,7 @@ undo = false, spellbook_check = "bc" }`; `keys = false` binds none. The names ar
 `spellbook_generate`, `spellbook_fix`, `spellbook_check`, `spellbook_sync`, `spellbook_holes`,
 `spellbook_status`,
 `lackey_do`, `lackey_stop`, `lackey_diff`, `lackey_undo`, `lackey_journal`, `lackey_open_answer`,
-`lackey_dismiss` and `lackey_label`. A key you have already mapped is never overwritten: it is
+`lackey_dismiss`, `lackey_label` and `lackey_task`. A key you have already mapped is never overwritten: it is
 skipped and `:checkhealth sorcerer` lists it, as it lists a name that is not one of these (the
 names changed when the keys were grouped by product; the sorcerer CHANGELOG has the old → new
 table).

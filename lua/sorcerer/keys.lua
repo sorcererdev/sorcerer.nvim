@@ -8,7 +8,7 @@
 --   <leader>mb  spellbook: g generate · f fix · k check this file · s sync regions · h list holes ·
 --               m status
 --   <leader>ml  lackey: a do this · q stop · d show the diff · z undo the task · j journal ·
---               o open the answer · x dismiss · l label what you wrote
+--               o open the answer · x dismiss · l label what you wrote · t show the task
 --
 -- A key that runs a server's action runs the same code action the server offers on the line,
 -- so a line offers exactly what it did before. A key you already mapped is never overwritten:
@@ -70,6 +70,7 @@ M.table_of_keys = {
   { name = "lackey_open_answer", key = "lo", tool = "lackey", title = "lackey: Open the answer", desc = "open the answer" },
   { name = "lackey_dismiss", key = "lx", tool = "lackey", title = "lackey: Dismiss", desc = "dismiss" },
   { name = "lackey_label", key = "ll", tool = "lackey", title = "lackey: this was", prefix = true, choose = true, desc = "label what you wrote" },
+  { name = "lackey_task", key = "lt", tool = "lackey", run = "show_task", desc = "show the task" },
 }
 
 -- The which-key groups: the letter after the prefix, and the product it names.
@@ -215,6 +216,7 @@ local runs = {
   list_findings = function() require("sorcerer.scry").list_findings() end,
   spellbook_fix = function() require("sorcerer.spellbook").fix_here() end,
   check_file = function() require("sorcerer.spellbook").check_file() end,
+  show_task = function() require("sorcerer.lackey").show_task() end,
 }
 
 -- What key ONE does when pressed.

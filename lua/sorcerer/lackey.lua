@@ -5,7 +5,7 @@
 --   * `debounce_text_changes = 0`: Neovim sends `didChange` at once, so a task's write never
 --     lands over what you typed a moment ago, and your edits reach the agent after its next tool;
 --   * lackey attached to every buffer under the project root (a file a task opens included).
--- It draws three notifications the server sends only to a client that lists them in
+-- It draws four notifications the server sends only to a client that lists them in
 -- `init_options.handles`:
 --   * `sorcerer/ghost` { uri, line (from 0), lines }: grey lines below `line` (`virt_lines`),
 --     gone at your next edit of that line, or when `lines` is empty;
@@ -13,12 +13,14 @@
 --     left where it was: a task's, or an answer Jev placed in a note (it lands by itself); a
 --     note already in a window is read again from the disk instead of split again;
 --   * `sorcerer/showDiff` { uri, before, title }: the file before the task against now, a
---     scratch buffer and the live one side by side in diff mode, in a tab of their own.
+--     scratch buffer and the live one side by side in diff mode, in a tab of their own;
+--   * `sorcerer/task` { task, title, state, standing, text, startedAt, … }: the running task's
+--     whole state, drawn as the corner line (corner.lua).
 -- Everything else (marks, code actions, the picker, edits) is Neovim's own.
 local M = {}
 
 M.ghost_ns = vim.api.nvim_create_namespace("sorcerer_ghost")
-M.handled = { "sorcerer/ghost", "sorcerer/note", "sorcerer/showDiff" }
+M.handled = { "sorcerer/ghost", "sorcerer/note", "sorcerer/showDiff", "sorcerer/task" }
 
 local opts = nil
 -- the work lackey reports: token -> message, and the token that spoke last
@@ -39,6 +41,13 @@ function M.client_config()
   config.handlers["sorcerer/ghost"] = function(_, result) M.ghost(result) end
   config.handlers["sorcerer/note"] = function(_, result) M.note(result) end
   config.handlers["sorcerer/showDiff"] = function(_, result) M.show_diff(result) end
+  config.handlers["sorcerer/task"] = function(_, result) require("sorcerer.corner").show(result) end
+  -- a server that exits mid-task says no more: its corner line goes with its marks
+  local working_exit = config.on_exit
+  config.on_exit = function(code, signal, client_id)
+    working_exit(code, signal, client_id)
+    vim.schedule(function() require("sorcerer.corner").close() end)
+  end
   return config
 end
 
@@ -141,6 +150,23 @@ function M.show_diff(result)
   vim.cmd("diffthis")
   vim.api.nvim_set_current_win(live)
   vim.cmd("diffthis")
+end
+
+-- Show task: the task's state, asked of the server (`lackey.taskState`), said in one line
+-- (`lackey: rename Order · 5 of 16 · writing invoice.py · $0.61 · 4m12s`); `lackey: no task`
+-- when nothing runs and nothing is marked. The task buffer will take this key's place.
+function M.show_task()
+  local client = vim.lsp.get_clients({ bufnr = 0, name = "lackey" })[1] or vim.lsp.get_clients({ name = "lackey" })[1]
+  if not client then return vim.notify("lackey: no task", vim.log.levels.INFO) end
+  local params = { command = "lackey.taskState", arguments = {} }
+  local function said(_, view)
+    if type(view) ~= "table" then return vim.notify("lackey: no task", vim.log.levels.INFO) end
+    local line = require("sorcerer.corner").text(view, os.time()):gsub("^⟳ ", "")
+    if view.standing == "ended" then line = view.text end
+    vim.notify(line, vim.log.levels.INFO)
+  end
+  if vim.fn.has("nvim-0.11") == 1 then return client:request("workspace/executeCommand", params, said, 0) end
+  return client.request("workspace/executeCommand", params, said, 0)
 end
 
 -- "lackey: <message>" while a task runs, else "".
