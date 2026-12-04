@@ -381,6 +381,26 @@ describe("sorcerer.task_buffer", function()
     assert.is_nil(task_buffer.window())
   end)
 
+  it("a task parked on its question with every file saved shows waiting, its question, and S saves nothing", function()
+    started()
+    local buf = open_it(task({
+      state = "waiting", standing = "waitingForAnswer", earlierSeconds = 720, text = "lackey: waiting for your answer",
+      question = { text = "Refuse at two hours, or at one?", uri = uri("order.py"), line = 4, inNote = false },
+      files = { file("order.py", "saved"), file("invoice.py", "saved") },
+    }))
+    assert.matches("waiting for your answer · 12m00s", lines_of(buf)[1])
+    assert.truthy(row_of(buf, "^  Refuse at two hours, or at one%?$"))
+    assert.truthy(row_of(buf, "in models/order.py:5"))
+    assert.truthy(row_of(buf, "0 not saved"))
+    vim.api.nvim_set_current_win(task_buffer.window())
+    press("S")
+    vim.wait(200)
+    assert.equals("lackey: no file to save", said[#said])
+    assert.equals(0, saves_seen())
+    assert.equals(0, #commands_run("lackey.stop"))
+    assert.matches("waiting for your answer", lines_of(buf)[1])
+  end)
+
   it("the corner line takes a click to open the buffer", function()
     local c = started()
     vim.o.mouse = "a"
