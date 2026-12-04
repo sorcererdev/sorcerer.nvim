@@ -351,7 +351,7 @@ describe("sorcerer.lackey", function()
     vim.api.nvim_exec_autocmds("LspProgress", { data = { client_id = c.id, params = { token = "t", value = { kind = "end" } } } })
     assert.equals("", sorcerer.status())
   end)
-  it("<leader>mlt says the task the server holds, or that there is none", function()
+  it("<leader>mlt opens the task buffer on the task the server holds, or says there is none", function()
     vim.env.FAKE_LSP_REPLIES = vim.fn.tempname()
     vim.fn.mkdir(vim.env.FAKE_LSP_REPLIES, "p")
     started()
@@ -360,16 +360,19 @@ describe("sorcerer.lackey", function()
     vim.notify = function(msg) said = msg end
     vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<leader>mlt", true, false, true), "x", false)
     wait(function() return said ~= nil end)
+    vim.notify = real
     assert.equals("lackey: no task", said)
     vim.fn.writefile({ vim.json.encode({
       task = "t7", title = "rename Order", state = "running", standing = "working", text = "5 of 16 · $0.61",
-      startedAt = os.date("!%Y-%m-%dT%H:%M:%SZ", os.time() - 3), earlierSeconds = 0,
+      startedAt = os.date("!%Y-%m-%dT%H:%M:%SZ", os.time() - 3), earlierSeconds = 0, spentUsd = 0.61, capUsd = 2,
+      steps = {}, files = {}, journal = {},
     }) }, vim.env.FAKE_LSP_REPLIES .. "/workspace_executeCommand_lackey.taskState.json")
-    said = nil
     vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<leader>mlt", true, false, true), "x", false)
-    wait(function() return said ~= nil end)
-    vim.notify = real
+    local task_buffer = require("sorcerer.task_buffer")
+    wait(function() return task_buffer.window() ~= nil end)
+    local lines = vim.api.nvim_buf_get_lines(task_buffer.buffer(), 0, 1, false)
+    task_buffer.reset()
     vim.env.FAKE_LSP_REPLIES = nil
-    assert.matches("^lackey: rename Order · 5 of 16 · %$0.61 · [34]s · <leader>mlt$", said)
+    assert.matches("^lackey · rename Order +running · [34]s · %$0%.61 of %$2%.00$", lines[1])
   end)
 end)
