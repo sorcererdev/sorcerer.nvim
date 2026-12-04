@@ -144,6 +144,31 @@ describe("sorcerer.lackey", function()
     assert.truthy(vim.fn.bufnr(note) > 0)
   end)
 
+  it("reads a note it already shows again, without a second split", function()
+    local root, c = started()
+    local note = root .. "/note.md"
+    vim.fn.writefile({ "# Research" }, note)
+    local open = function() c.handlers["sorcerer/note"](nil, { uri = vim.uri_from_fname(note) }, { client_id = c.id }) end
+    open()
+    vim.fn.writefile({ "# Research", "", "A second reply." }, note)
+    open()
+    assert.equals(2, #vim.api.nvim_tabpage_list_wins(0))
+    assert.same({ "# Research", "", "A second reply." }, vim.api.nvim_buf_get_lines(vim.fn.bufnr(note), 0, -1, false))
+  end)
+
+  it("leaves a note with changes not saved as it is", function()
+    local root, c = started()
+    local note = root .. "/note.md"
+    vim.fn.writefile({ "# Research" }, note)
+    local open = function() c.handlers["sorcerer/note"](nil, { uri = vim.uri_from_fname(note) }, { client_id = c.id }) end
+    open()
+    local buf = vim.fn.bufnr(note)
+    vim.api.nvim_buf_set_lines(buf, 1, 1, false, { "mine" })
+    open()
+    assert.equals(2, #vim.api.nvim_tabpage_list_wins(0))
+    assert.same({ "# Research", "mine" }, vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+  end)
+
   it("shows the text before against the live buffer in diff mode", function()
     local root, c = started()
     local uri = vim.uri_from_fname(root .. "/src/a.py")

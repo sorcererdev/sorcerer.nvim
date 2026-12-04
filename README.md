@@ -164,7 +164,7 @@ product's name.
 | `<leader>mld` | show the diff of the task in this file | lackey |
 | `<leader>mlz` | undo the task | lackey |
 | `<leader>mlj` | the task's journal | lackey |
-| `<leader>mlo` | open the answer: a long answer, beside your code (none opens unasked) | lackey |
+| `<leader>mlo` | open the answer: the note Jev placed an answer in, beside your code | lackey |
 | `<leader>mlx` | dismiss lackey's answer or verdict on the line | lackey |
 | `<leader>mll` | label what you wrote: a question, a claim, an instruction, or nothing | lackey |
 | `<leader>mlt` | show the task: what the running task (or the last one still marked) does now, or `lackey: no task` | lackey |
@@ -491,8 +491,9 @@ line`; put the request above the function, start it with what to do, or label th
 (`<leader>mll`).
 
 Write in your code: a comment, a sentence in a docstring, an empty body. On idle lackey asks
-Jev what it is; on save it answers a question or checks a claim, in the margin (source
-`lackey`), and an instruction is offered as the code action `lackey: do this · ~$0.50 ·
+Jev what it is; on save it answers a question (written under it, or in a note that opens
+beside your code with the cursor left where it was, as Jev places it) or checks a claim, in
+the margin (source `lackey`), and an instruction is offered as the code action `lackey: do this · ~$0.50 ·
 sonnet`. Accepting runs a task: its changes land in your buffers (unsaved, `u` undoes them), the
 status line says what it does, a question it asks is choices on a line or a list, and at the end
 a `✦ lackey changed this line in task "…"` mark on each changed file offers **Show diff** (the file before the task
@@ -501,8 +502,10 @@ file it changed keeps the task.
 
 The plugin starts `lackey lsp` with `debounce_text_changes = 0` and on every buffer under the
 root, as for conjure, and draws what the server sends only to it: grey suggested lines under a
-line (`SorcererGhost`, linked to `Comment`; gone at your next edit of the line), the agent's
-notes in a vertical split beside your code, and the diff view. Its keys are the
+line (`SorcererGhost`, linked to `Comment`; gone at your next edit of the line), notes (a
+task's, an answer's) in a vertical split beside your code, your cursor left where it was (a
+note already in a window is read again from the disk, not split a second time), and
+the diff view. Its keys are the
 `<leader>ml` group in [Keys](#keys); do this (`<leader>ma`) and stop the running task
 (`<leader>mq`) sit right under the prefix too.
 
