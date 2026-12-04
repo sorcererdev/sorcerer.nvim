@@ -5,7 +5,7 @@
 --   * `debounce_text_changes = 0`: Neovim sends `didChange` at once, so a task's write never
 --     lands over what you typed a moment ago, and your edits reach the agent after its next tool;
 --   * lackey attached to every buffer under the project root (a file a task opens included).
--- It draws three notifications the server sends only to a client that lists them in
+-- It draws four notifications the server sends only to a client that lists them in
 -- `init_options.handles`:
 --   * `sorcerer/ghost` { uri, line (from 0), lines }: grey lines below `line` (`virt_lines`),
 --     gone at your next edit of that line, or when `lines` is empty;
