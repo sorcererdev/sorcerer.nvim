@@ -133,7 +133,7 @@ product's name.
 
 | key | does | tool |
 |---|---|---|
-| `<leader>ma` | do this: lackey's offer on the line (whatever its price); with no offer there, it says so | lackey |
+| `<leader>ma` | do this: lackey's offer on the line (whatever its price); on a question of lackey's or the answer you typed under it, it sends the answer (`lackey: send this answer`); with no offer there, it says so | lackey |
 | `<leader>mf` | fix this: the line's spellbook fix, else the line's preferred quick fix (any server's) | any |
 | `<leader>mg` | generate…: `:Spellbook new`, a generator's files | spellbook |
 | `<leader>mm` | the status buffer: where each aggregate's steps stand (`:Spellbook status`) | spellbook |
@@ -160,7 +160,8 @@ product's name.
 | `<leader>mbh` | list holes: `:Spellbook holes`, the open holes into the quickfix list | spellbook |
 | `<leader>mbm` | the status buffer (`:Spellbook status`), as `<leader>mm` | spellbook |
 | **lackey** | | |
-| `<leader>mla` | do this | lackey |
+| `<leader>mla` | do this, or send your answer to a question (as `<leader>ma`) | lackey |
+| `<leader>mlr` | go to lackey's question: the cursor lands on the answer line under it (saving never sends; `<leader>ma` does) | lackey |
 | `<leader>mlq` | stop the task | lackey |
 | `<leader>mld` | show the diff of the task in this file | lackey |
 | `<leader>mlz` | undo the task | lackey |
@@ -183,7 +184,7 @@ undo = false, spellbook_check = "bc" }`; `keys = false` binds none. The names ar
 `scry_list`, `scry_code`, `conjure_next`, `conjure_try_again`, `conjure_undo`, `conjure_why`,
 `spellbook_generate`, `spellbook_fix`, `spellbook_check`, `spellbook_sync`, `spellbook_holes`,
 `spellbook_status`,
-`lackey_do`, `lackey_stop`, `lackey_diff`, `lackey_undo`, `lackey_journal`, `lackey_open_answer`,
+`lackey_do`, `lackey_question`, `lackey_stop`, `lackey_diff`, `lackey_undo`, `lackey_journal`, `lackey_open_answer`,
 `lackey_dismiss`, `lackey_label` and `lackey_task`. A key you have already mapped is never overwritten: it is
 skipped and `:checkhealth sorcerer` lists it, as it lists a name that is not one of these (the
 names changed when the keys were grouped by product; the sorcerer CHANGELOG has the old → new
