@@ -498,8 +498,11 @@ the margin (source `lackey`), and an instruction is offered as the code action `
 sonnet`. Accepting runs a task: its changes land in your buffers (unsaved, `u` undoes them), the
 status line says what it does, a question it asks is choices on a line or a list, and at the end
 a `✦ lackey changed this line in task "…"` mark on each changed file offers **Show diff** (the file before the task
-against now, side by side in diff mode in a tab of its own; `:tabclose` ends it), **Undo this task** and **Show journal**. Saving every
-file it changed keeps the task.
+against now, side by side in diff mode in a tab of its own; `:tabclose` ends it), **Undo this task**, **Keep this task (save its N files)** and **Show journal**. Saving every
+file it changed keeps the task, and **Keep this task** saves them for you when you ask: lackey sends
+`sorcerer/save` and the plugin writes each listed buffer that has unsaved text, and no other (lackey
+never saves by itself). A file you closed without saving has lost the task's change: the action's
+title and a message say so, and it is not listed.
 
 The plugin starts `lackey lsp` with `debounce_text_changes = 0` and on every buffer under the
 root, as for conjure, and draws what the server sends only to it: grey suggested lines under a
