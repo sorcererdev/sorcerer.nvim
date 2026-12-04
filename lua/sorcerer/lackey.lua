@@ -10,7 +10,8 @@
 --   * `sorcerer/ghost` { uri, line (from 0), lines }: grey lines below `line` (`virt_lines`),
 --     gone at your next edit of that line, or when `lines` is empty;
 --   * `sorcerer/note` { uri }: a note opened in a vertical split beside the code, the cursor
---     left where it was: a task's, or an answer Jev placed in a note (it lands by itself);
+--     left where it was: a task's, or an answer Jev placed in a note (it lands by itself); a
+--     note already in a window is read again from the disk instead of split again;
 --   * `sorcerer/showDiff` { uri, before, title }: the file before the task against now, a
 --     scratch buffer and the live one side by side in diff mode, in a tab of their own.
 -- Everything else (marks, code actions, the picker, edits) is Neovim's own.
@@ -105,6 +106,12 @@ end
 -- The agent's note, in a vertical split beside the code; the cursor stays where it was.
 function M.note(result)
   if not result or not result.uri then return end
+  -- a task adds each reply to its one note: a note already loaded is read again from the disk
+  -- (unless it has changes not saved: the server adds to that buffer itself and leaves the
+  -- file alone), and one already in a window of this tab is not split a second time
+  local buf = loaded_buffer(result.uri)
+  if buf and not vim.bo[buf].modified then pcall(vim.cmd, "checktime " .. buf) end
+  if buf and vim.tbl_contains(vim.fn.tabpagebuflist(), buf) then return end
   local back = vim.api.nvim_get_current_win()
   vim.cmd("vsplit " .. vim.fn.fnameescape(vim.uri_to_fname(result.uri)))
   if vim.api.nvim_win_is_valid(back) then vim.api.nvim_set_current_win(back) end

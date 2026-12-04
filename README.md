@@ -486,7 +486,8 @@ file it changed keeps the task.
 The plugin starts `lackey lsp` with `debounce_text_changes = 0` and on every buffer under the
 root, as for conjure, and draws what the server sends only to it: grey suggested lines under a
 line (`SorcererGhost`, linked to `Comment`; gone at your next edit of the line), notes (a
-task's, an answer's) in a vertical split beside your code, your cursor left where it was, and
+task's, an answer's) in a vertical split beside your code, your cursor left where it was (a
+note already in a window is read again from the disk, not split a second time), and
 the diff view. Its keys are the
 `<leader>ml` group in [Keys](#keys); do this (`<leader>ma`) and stop the running task
 (`<leader>mq`) sit right under the prefix too.
