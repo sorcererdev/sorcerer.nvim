@@ -122,7 +122,19 @@ task's counts its earlier runs; one waiting on its question stands still), and t
 the task. The line never takes the cursor, is cut on the left when the editor is narrow, turns to
 `SorcererCornerWaiting` (linked to `WarningMsg`) while the task waits for your answer, and is
 gone when the task ends; its own highlight is `SorcererCorner` (linked to `Comment`). `working
-= { corner = false }` in setup turns it off.
+= { corner = false }` in setup turns it off. A click on the line opens the task buffer (the click also reaches
+the window under the line).
+
+**The task buffer** (`<leader>mlt`, or a click on the corner line) opens the task in a read-only
+window at the bottom, drawn from the same `sorcerer/task`: the title, state, clock and spend; the
+**Steps** (`✔ ◐ ○`, the waiting ones after the next folded into `○ …11 more`); the **Question**
+and where it is; the **Files** with `●` on those not saved and the lines added and taken (a file
+closed without saving says its change is lost); and the **Journal**, every entry, the older ones
+folded when they do not fit. Nothing is cut off: `zo` opens a fold and `J` opens the whole
+journal file. Keys: `<CR>` open the file at its first changed line, `d` its diff, `s` save it,
+`S` save every file not saved, `a` the question, `J` the journal, `x` stop the task, `q` close.
+`s` and `S` write as **Keep this task** does (the same `save`): only buffers with unsaved text,
+never a file closed unsaved, and a task waiting on its question keeps waiting. It is redrawn on every change and keeps the cursor on the same file or step.
 
 ## Keys
 
@@ -168,7 +180,7 @@ product's name.
 | `<leader>mlo` | open the answer: the note Jev placed an answer in, beside your code | lackey |
 | `<leader>mlx` | dismiss lackey's answer or verdict on the line | lackey |
 | `<leader>mll` | label what you wrote: a question, a claim, an instruction, or nothing | lackey |
-| `<leader>mlt` | show the task: what the running task (or the last one still marked) does now, or `lackey: no task` | lackey |
+| `<leader>mlt` | the task buffer: the running task (or the last one still marked), or `lackey: no task` | lackey |
 
 A key that names an action runs that code action on the cursor's line, so a line offers what it
 always did. **Undo the last change** remembers what conjure, lackey and spellbook changed (each
