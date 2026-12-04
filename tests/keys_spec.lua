@@ -70,8 +70,8 @@ describe("sorcerer.keys", function()
     local d = keys.defaults()
     assert.same({ "a", "f", "g", "n", "u", "w", "q" }, { d["do"], d.fix, d.generate, d.next_step, d.undo, d.why, d.stop })
     assert.same({ "sw", "sr", "sx", "sl" }, { d.scry_why, d.scry_review, d.scry_dismiss, d.scry_list })
-    assert.same({ "la", "lq", "ld", "lz", "lj", "lo", "lx", "ll", "lt" },
-      { d.lackey_do, d.lackey_stop, d.lackey_diff, d.lackey_undo, d.lackey_journal, d.lackey_open_answer, d.lackey_dismiss, d.lackey_label, d.lackey_task })
+    assert.same({ "la", "lr", "lq", "ld", "lz", "lj", "lo", "lx", "ll", "lt" },
+      { d.lackey_do, d.lackey_question, d.lackey_stop, d.lackey_diff, d.lackey_undo, d.lackey_journal, d.lackey_open_answer, d.lackey_dismiss, d.lackey_label, d.lackey_task })
   end)
 
   it("binds only the tools that are on", function()

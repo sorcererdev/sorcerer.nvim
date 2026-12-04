@@ -1,13 +1,13 @@
 -- sorcerer's keys, all under one prefix (`<leader>m`), grouped by product:
 --
---   <leader>m   the common ones: a do this (lackey) · f fix this · g generate… (spellbook) ·
+--   <leader>m   the common ones: a do this, or send your answer (lackey) · f fix this · g generate… (spellbook) ·
 --               m the status of the aggregate flow (spellbook) · n conjure (do the next step) · u undo the last change · w why is this flagged? (scry) ·
 --               q stop the running task (lackey)
 --   <leader>ms  scry: w why · r review this file now · x dismiss · l list findings · c show code
 --   <leader>mc  conjure: n conjure (do the next step) · t try again with more effort · u undo · w why
 --   <leader>mb  spellbook: g generate · f fix · k check this file · s sync regions · h list holes ·
 --               m status
---   <leader>ml  lackey: a do this · q stop · d show the diff · z undo the task · j journal ·
+--   <leader>ml  lackey: a do this / send an answer · r go to lackey's question · q stop · d show the diff · z undo the task · j journal ·
 --               o open the answer · x dismiss · l label what you wrote · t show the task
 --
 -- A key that runs a server's action runs the same code action the server offers on the line,
@@ -22,6 +22,7 @@ local any_tool = { "scry", "conjure", "lackey", "spellbook" }
 
 -- what to say when lackey's line has no offer: Neovim's "No code actions available" reads as if
 -- the key were broken
+local send_answer = "lackey: send this answer"
 local no_offer = "lackey: no offer on this line: it was not read as an instruction. Ask for something new (`# Add a median(prices) function …`) or label it (`lackey: this was an instruction`)"
 
 -- what to say when conjure has no action on the line (it offers itself only inside a function,
@@ -31,11 +32,11 @@ local no_change_of_conjures = "conjure: no change of conjure's on this line"
 
 -- Every key, in the order :checkhealth lists them. `key` is what follows the prefix; `tool` is
 -- the tool that must be on (a list: any one of them); then what the key runs: a server's action
--- by `title` (`prefix`: a title that starts so; `choose`: pick among the matches; `none`: what
+-- by `title` (`also`: a second title the key runs when the line offers that instead; `prefix`: a title that starts so; `choose`: pick among the matches; `none`: what
 -- to say when the line has none), a `cmd`, or a named `run` below.
 M.table_of_keys = {
   -- the common keys, right under the prefix
-  { name = "do", key = "a", tool = "lackey", title = "lackey: do this", prefix = true, none = no_offer, desc = "do this" },
+  { name = "do", key = "a", tool = "lackey", title = "lackey: do this", also = send_answer, prefix = true, none = no_offer, desc = "do this" },
   { name = "fix", key = "f", tool = any_tool, run = "fix_this", desc = "fix this" },
   { name = "generate", key = "g", tool = "spellbook", cmd = "Spellbook new", desc = "generate…" },
   { name = "status", key = "m", tool = "spellbook", cmd = "Spellbook status", desc = "status of the aggregate flow" },
@@ -62,7 +63,8 @@ M.table_of_keys = {
   { name = "spellbook_holes", key = "bh", tool = "spellbook", cmd = "Spellbook holes", desc = "list holes" },
   { name = "spellbook_status", key = "bm", tool = "spellbook", cmd = "Spellbook status", desc = "status of the aggregate flow" },
   -- lackey
-  { name = "lackey_do", key = "la", tool = "lackey", title = "lackey: do this", prefix = true, none = no_offer, desc = "do this" },
+  { name = "lackey_do", key = "la", tool = "lackey", title = "lackey: do this", also = send_answer, prefix = true, none = no_offer, desc = "do this" },
+  { name = "lackey_question", key = "lr", tool = "lackey", title = "lackey: Go to lackey's question", desc = "go to lackey's question" },
   { name = "lackey_stop", key = "lq", tool = "lackey", title = "lackey: Stop this task", desc = "stop" },
   { name = "lackey_diff", key = "ld", tool = "lackey", title = "lackey: Show diff", desc = "show the diff" },
   { name = "lackey_undo", key = "lz", tool = "lackey", title = "lackey: Undo this task", desc = "undo the task" },
@@ -143,11 +145,14 @@ end
 -- Run the code action titled TITLE on the cursor's line (or the selection), and no other.
 -- With PREFIX, any action whose title starts with TITLE (an offer carries its price); with
 -- CHOOSE, the matching actions are listed to pick from instead of the first one applied.
+-- ALSO is a second title that matches the same way.
 -- Example: code_action_titled("conjure: Undo") applies only that action.
-local function code_action_titled(title, prefix, choose)
+local function code_action_titled(title, prefix, choose, also)
   local matches = function(action)
-    if prefix then return action.title:sub(1, #title) == title end
-    return action.title == title
+    for _, wanted in ipairs({ title, also or title }) do
+      if prefix and action.title:sub(1, #wanted) == wanted or action.title == wanted then return true end
+    end
+    return false
   end
   vim.lsp.buf.code_action({ apply = not choose, filter = matches })
 end
@@ -156,16 +161,16 @@ end
 -- say NONE instead of Neovim's "No code actions available", which reads as if the key were
 -- broken. The tool's own server is asked first; without one the action runs as usual.
 -- Example: `<leader>ma` on a comment lackey read as an aside says why there is no task.
-local function code_action_titled_or_say(tool, title, prefix, choose, none)
+local function code_action_titled_or_say(tool, title, prefix, choose, none, also)
   local client = tool and vim.lsp.get_clients({ bufnr = 0, name = tool })[1]
-  if not client or not none then return code_action_titled(title, prefix, choose) end
+  if not client or not none then return code_action_titled(title, prefix, choose, also) end
   local params = vim.lsp.util.make_range_params(0, client.offset_encoding)
   params.context = { diagnostics = lsp_diagnostics(0, params.range.start.line), triggerKind = 1 }
   local buf = vim.api.nvim_get_current_buf()
   ask(client, "textDocument/codeAction", params, function(_, actions)
     for _, action in ipairs(actions or {}) do
-      if action.title:sub(1, #title) == title then
-        return vim.api.nvim_buf_call(buf, function() code_action_titled(title, prefix, choose) end)
+      if action.title:sub(1, #title) == title or (also and action.title:sub(1, #also) == also) then
+        return vim.api.nvim_buf_call(buf, function() code_action_titled(title, prefix, choose, also) end)
       end
     end
     vim.notify(none, vim.log.levels.INFO)
@@ -224,7 +229,7 @@ local function run_of(one)
   if one.cmd then return function() vim.cmd(one.cmd) end end
   if one.run then return runs[one.run] end
   local tool = type(one.tool) == "string" and one.tool or nil
-  return function() code_action_titled_or_say(tool, one.title, one.prefix, one.choose, one.none) end
+  return function() code_action_titled_or_say(tool, one.title, one.prefix, one.choose, one.none, one.also) end
 end
 
 -- ---- binding ----

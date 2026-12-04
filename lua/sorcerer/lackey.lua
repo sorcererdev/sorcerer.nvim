@@ -40,7 +40,13 @@ function M.client_config()
   local config = require("sorcerer.working").client_config()
   config.init_options.handles = vim.deepcopy(M.handled)
   -- the key that opens a long answer, so its mark can say it (`<leader>mlo opens the whole answer`)
-  config.init_options.keys = { openAnswer = require("sorcerer.keys").lhs("lackey_open_answer") }
+  -- and the keys that go to a question and send an answer, so a question can say them
+  local keys = require("sorcerer.keys")
+  config.init_options.keys = {
+    openAnswer = keys.lhs("lackey_open_answer"),
+    goToQuestion = keys.lhs("lackey_question"),
+    sendAnswer = keys.lhs("do"),
+  }
   config.handlers["sorcerer/ghost"] = function(_, result) M.ghost(result) end
   config.handlers["sorcerer/note"] = function(_, result) M.note(result) end
   config.handlers["sorcerer/showDiff"] = function(_, result) M.show_diff(result) end

@@ -25,7 +25,7 @@ local function stop_all()
 end
 
 local function unmap_all()
-  for _, key in ipairs({ "a", "q", "u", "f", "la", "lq", "ld", "lz", "lj", "lo", "lx", "ll", "lt" }) do pcall(vim.keymap.del, "n", "<leader>m" .. key) end
+  for _, key in ipairs({ "a", "q", "u", "f", "la", "lr", "lq", "ld", "lz", "lj", "lo", "lx", "ll", "lt" }) do pcall(vim.keymap.del, "n", "<leader>m" .. key) end
 end
 
 local function started()
@@ -67,7 +67,8 @@ describe("sorcerer.lackey", function()
     assert.equals(true, c.config.init_options.drawsWorking)
     assert.same({ "sorcerer/ghost", "sorcerer/note", "sorcerer/showDiff", "sorcerer/task", "sorcerer/save" }, c.config.init_options.handles)
     -- the open-answer key, so a long answer's mark names it
-    assert.same({ openAnswer = "<leader>mlo" }, c.config.init_options.keys)
+    -- and the keys a question names: go to it, send the answer
+    assert.same({ openAnswer = "<leader>mlo", goToQuestion = "<leader>mlr", sendAnswer = "<leader>ma" }, c.config.init_options.keys)
   end)
 
   it("attaches to every buffer under the root", function()
@@ -280,6 +281,39 @@ describe("sorcerer.lackey", function()
     vim.env.FAKE_LSP_REPLIES = nil
     assert.is_true(ok, "the offer was not run")
     assert.is_true(applied.filter({ title = "lackey: do this · ~$0.50 · sonnet" }))
+  end)
+
+  it("the do key on an answer line runs 'send this answer'", function()
+    stop_all()
+    local dir = vim.fn.tempname()
+    vim.fn.mkdir(dir, "p")
+    vim.fn.writefile({ vim.json.encode({
+      { title = "lackey: send this answer", command = { title = "lackey: send this answer", command = "lackey.sendAnswer", arguments = { "q1" } } },
+    }) }, dir .. "/textDocument_codeAction.json")
+    vim.env.FAKE_LSP_REPLIES = dir
+    started()
+    local real = vim.lsp.buf.code_action
+    local applied
+    vim.lsp.buf.code_action = function(o) applied = o end
+    vim.fn.maparg("<leader>ma", "n", false, true).callback()
+    local ok = vim.wait(3000, function() return applied ~= nil end, 10)
+    vim.lsp.buf.code_action = real
+    vim.env.FAKE_LSP_REPLIES = nil
+    assert.is_true(ok, "the answer was not sent")
+    assert.is_true(applied.filter({ title = "lackey: send this answer" }))
+    assert.is_false(applied.filter({ title = "lackey: Dismiss" }))
+  end)
+
+  it("<leader>mlr runs only 'Go to lackey's question'", function()
+    local applied
+    local real = vim.lsp.buf.code_action
+    vim.lsp.buf.code_action = function(o) applied = o end
+    vim.fn.maparg("<leader>mlr", "n", false, true).callback()
+    vim.lsp.buf.code_action = real
+    assert.equals("go to lackey's question", vim.fn.maparg("<leader>mlr", "n", false, true).desc)
+    assert.is_true(applied.apply)
+    assert.is_true(applied.filter({ title = "lackey: Go to lackey's question" }))
+    assert.is_false(applied.filter({ title = "lackey: send this answer" }))
   end)
 
   it("the label key lists the four labels to pick from", function()
