@@ -9,8 +9,8 @@
 -- `init_options.handles`:
 --   * `sorcerer/ghost` { uri, line (from 0), lines }: grey lines below `line` (`virt_lines`),
 --     gone at your next edit of that line, or when `lines` is empty;
---   * `sorcerer/note` { uri }: a note opened in a vertical split beside the code: the agent's,
---     or a long answer when you ask for it (`<leader>mlo`); an answer never opens one unasked;
+--   * `sorcerer/note` { uri }: a note opened in a vertical split beside the code, the cursor
+--     left where it was: a task's, or an answer Jev placed in a note (it lands by itself);
 --   * `sorcerer/showDiff` { uri, before, title }: the file before the task against now, a
 --     scratch buffer and the live one side by side in diff mode, in a tab of their own.
 -- Everything else (marks, code actions, the picker, edits) is Neovim's own.
