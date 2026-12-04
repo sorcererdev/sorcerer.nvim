@@ -5,7 +5,7 @@
 --   * `debounce_text_changes = 0`: Neovim sends `didChange` at once, so a task's write never
 --     lands over what you typed a moment ago, and your edits reach the agent after its next tool;
 --   * lackey attached to every buffer under the project root (a file a task opens included).
--- It draws four notifications the server sends only to a client that lists them in
+-- It draws five notifications the server sends only to a client that lists them in
 -- `init_options.handles`:
 --   * `sorcerer/ghost` { uri, line (from 0), lines }: grey lines below `line` (`virt_lines`),
 --     gone at your next edit of that line, or when `lines` is empty;
@@ -15,12 +15,15 @@
 --   * `sorcerer/showDiff` { uri, before, title }: the file before the task against now, a
 --     scratch buffer and the live one side by side in diff mode, in a tab of their own;
 --   * `sorcerer/task` { task, title, state, standing, text, startedAt, … }: the running task's
---     whole state, drawn as the corner line (corner.lua) and in the task buffer (task_buffer.lua).
+--     whole state, drawn as the corner line (corner.lua) and in the task buffer (task_buffer.lua);
+--   * `sorcerer/save` { uris }: *Keep this task* asks you to save the files the task wrote;
+--     each listed buffer that is loaded and has unsaved text is written, no other (lackey never
+--     saves by itself).
 -- Everything else (marks, code actions, the picker, edits) is Neovim's own.
 local M = {}
 
 M.ghost_ns = vim.api.nvim_create_namespace("sorcerer_ghost")
-M.handled = { "sorcerer/ghost", "sorcerer/note", "sorcerer/showDiff", "sorcerer/task" }
+M.handled = { "sorcerer/ghost", "sorcerer/note", "sorcerer/showDiff", "sorcerer/task", "sorcerer/save" }
 
 local opts = nil
 -- the work lackey reports: token -> message, and the token that spoke last
@@ -41,6 +44,7 @@ function M.client_config()
   config.handlers["sorcerer/ghost"] = function(_, result) M.ghost(result) end
   config.handlers["sorcerer/note"] = function(_, result) M.note(result) end
   config.handlers["sorcerer/showDiff"] = function(_, result) M.show_diff(result) end
+  config.handlers["sorcerer/save"] = function(_, result) M.save(result) end
   config.handlers["sorcerer/task"] = function(_, result)
     require("sorcerer.corner").show(result)
     require("sorcerer.task_buffer").update(result)
@@ -127,6 +131,16 @@ function M.note(result)
   local back = vim.api.nvim_get_current_win()
   vim.cmd("vsplit " .. vim.fn.fnameescape(vim.uri_to_fname(result.uri)))
   if vim.api.nvim_win_is_valid(back) then vim.api.nvim_set_current_win(back) end
+end
+
+-- Write each buffer RESULT.uris lists that is loaded and has unsaved text, and no other.
+function M.save(result)
+  for _, uri in ipairs(result and result.uris or {}) do
+    local buf = loaded_buffer(uri)
+    if buf and vim.bo[buf].modified then
+      vim.api.nvim_buf_call(buf, function() vim.cmd("silent update") end)
+    end
+  end
 end
 
 -- The file before the task against the live buffer, in diff mode, side by side.
