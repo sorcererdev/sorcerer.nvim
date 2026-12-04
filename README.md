@@ -145,7 +145,7 @@ product's name.
 
 | key | does | tool |
 |---|---|---|
-| `<leader>ma` | do this: lackey's offer on the line (whatever its price); on a question of lackey's or the answer you typed under it, it sends the answer (`lackey: send this answer`); with no offer there, it says so | lackey |
+| `<leader>ma` | do this: lackey's offer on the line (whatever its price); on a question of lackey's or the answer you typed under it, it sends the answer (`lackey: send this answer`); on text lackey took for the answer to its open question, `lackey: send this as your answer to "…"`; where an instruction may continue a finished task it asks which of the two offers (`continues "…"` or `as a new task`); with no offer there, it says so | lackey |
 | `<leader>mf` | fix this: the line's spellbook fix, else the line's preferred quick fix (any server's) | any |
 | `<leader>mg` | generate…: `:Spellbook new`, a generator's files | spellbook |
 | `<leader>mm` | the status buffer: where each aggregate's steps stand (`:Spellbook status`) | spellbook |

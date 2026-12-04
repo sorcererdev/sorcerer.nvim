@@ -22,7 +22,9 @@ local any_tool = { "scry", "conjure", "lackey", "spellbook" }
 
 -- what to say when lackey's line has no offer: Neovim's "No code actions available" reads as if
 -- the key were broken
-local send_answer = "lackey: send this answer"
+-- the do key also sends an answer: the one typed under the question, or text Jev took for the
+-- open question's answer (`lackey: send this as your answer to "…"`)
+local send_answer = { "lackey: send this answer", "lackey: send this as your answer to " }
 local no_offer = "lackey: no offer on this line: it was not read as an instruction. Ask for something new (`# Add a median(prices) function …`) or label it (`lackey: this was an instruction`)"
 
 -- what to say when conjure has no action on the line (it offers itself only inside a function,
@@ -32,7 +34,7 @@ local no_change_of_conjures = "conjure: no change of conjure's on this line"
 
 -- Every key, in the order :checkhealth lists them. `key` is what follows the prefix; `tool` is
 -- the tool that must be on (a list: any one of them); then what the key runs: a server's action
--- by `title` (`also`: a second title the key runs when the line offers that instead; `prefix`: a title that starts so; `choose`: pick among the matches; `none`: what
+-- by `title` (`also`: other titles the key runs when the line offers one of them instead; `prefix`: a title that starts so; `choose`: pick among the matches; `none`: what
 -- to say when the line has none), a `cmd`, or a named `run` below.
 M.table_of_keys = {
   -- the common keys, right under the prefix
@@ -145,11 +147,11 @@ end
 -- Run the code action titled TITLE on the cursor's line (or the selection), and no other.
 -- With PREFIX, any action whose title starts with TITLE (an offer carries its price); with
 -- CHOOSE, the matching actions are listed to pick from instead of the first one applied.
--- ALSO is a second title that matches the same way.
+-- ALSO is a list of other titles that match the same way.
 -- Example: code_action_titled("conjure: Undo") applies only that action.
 local function code_action_titled(title, prefix, choose, also)
   local matches = function(action)
-    for _, wanted in ipairs({ title, also or title }) do
+    for _, wanted in ipairs({ title, unpack(also or {}) }) do
       if prefix and action.title:sub(1, #wanted) == wanted or action.title == wanted then return true end
     end
     return false
@@ -169,7 +171,8 @@ local function code_action_titled_or_say(tool, title, prefix, choose, none, also
   local buf = vim.api.nvim_get_current_buf()
   ask(client, "textDocument/codeAction", params, function(_, actions)
     for _, action in ipairs(actions or {}) do
-      if action.title:sub(1, #title) == title or (also and action.title:sub(1, #also) == also) then
+      local starts = function(wanted) return action.title:sub(1, #wanted) == wanted end
+      if starts(title) or vim.iter(also or {}):any(starts) then
         return vim.api.nvim_buf_call(buf, function() code_action_titled(title, prefix, choose, also) end)
       end
     end

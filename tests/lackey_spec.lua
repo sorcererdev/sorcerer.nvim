@@ -304,6 +304,29 @@ describe("sorcerer.lackey", function()
     assert.is_false(applied.filter({ title = "lackey: Dismiss" }))
   end)
 
+  it("the do key on text Jev took for the answer runs 'send this as your answer'", function()
+    stop_all()
+    local dir = vim.fn.tempname()
+    vim.fn.mkdir(dir, "p")
+    local title = "lackey: send this as your answer to \u{201c}Rename the table too?\u{201d}"
+    vim.fn.writefile({ vim.json.encode({
+      { title = title, command = { title = title, command = "lackey.sendAsAnswer", arguments = { "r1", "q1" } } },
+    }) }, dir .. "/textDocument_codeAction.json")
+    vim.env.FAKE_LSP_REPLIES = dir
+    started()
+    local real = vim.lsp.buf.code_action
+    local applied
+    vim.lsp.buf.code_action = function(o) applied = o end
+    vim.fn.maparg("<leader>ma", "n", false, true).callback()
+    local ok = vim.wait(3000, function() return applied ~= nil end, 10)
+    vim.lsp.buf.code_action = real
+    vim.env.FAKE_LSP_REPLIES = nil
+    assert.is_true(ok, "the answer was not offered to the key")
+    assert.is_true(applied.filter({ title = title }))
+    assert.is_true(applied.filter({ title = "lackey: send this answer" }))
+    assert.is_false(applied.filter({ title = "lackey: Dismiss" }))
+  end)
+
   it("<leader>mlr runs only 'Go to lackey's question'", function()
     local applied
     local real = vim.lsp.buf.code_action
