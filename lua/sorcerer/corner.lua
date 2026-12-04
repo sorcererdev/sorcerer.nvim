@@ -111,10 +111,7 @@ local function float_config(width)
   }
 end
 
--- Opens the float, taking mouse clicks where Neovim lets a float take them without focus (0.10).
 local function open_float(config)
-  local ok, opened = pcall(vim.api.nvim_open_win, buf, false, vim.tbl_extend("force", config, { mouse = true, noautocmd = true }))
-  if ok then return opened end
   return vim.api.nvim_open_win(buf, false, vim.tbl_extend("force", config, { noautocmd = true }))
 end
 
@@ -125,8 +122,6 @@ local function draw()
   if not buf or not vim.api.nvim_buf_is_valid(buf) then
     buf = vim.api.nvim_create_buf(false, true)
     vim.bo[buf].bufhidden = "wipe"
-    -- a click on the line shows the task, where the float takes clicks without the focus
-    vim.keymap.set("n", "<LeftMouse>", function() require("sorcerer.task_buffer").open() end, { buffer = buf })
   end
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, { text })
   local config = float_config(vim.fn.strdisplaywidth(text))
@@ -156,6 +151,25 @@ function M.show(view)
   keep_clock()
 end
 
+-- Whether the mouse is on the line. The float never takes the focus, so a mapping on its buffer
+-- would never be reached and `getmousepos()` names the window under it: the click is placed by
+-- the float's own cells.
+local function mouse_on_line()
+  if not (win and vim.api.nvim_win_is_valid(win)) then return false end
+  local mouse = vim.fn.getmousepos()
+  local at = vim.api.nvim_win_get_position(win)
+  local column = mouse.screencol - 1
+  return mouse.screenrow - 1 == at[1] and column >= at[2] and column < at[2] + vim.api.nvim_win_get_width(win)
+end
+
+-- A click on the line shows the task. The click itself still goes to the window under the line.
+local function watch_clicks()
+  local left_mouse = vim.keycode("<LeftMouse>")
+  vim.on_key(function(key)
+    if key == left_mouse and mouse_on_line() then vim.schedule(require("sorcerer.task_buffer").open) end
+  end, vim.api.nvim_create_namespace("sorcerer_corner_click"))
+end
+
 -- The float, while the line is drawn (for the specs).
 function M.window()
   if win and vim.api.nvim_win_is_valid(win) then return win end
@@ -169,6 +183,7 @@ function M.setup(opts)
   local group = vim.api.nvim_create_augroup("sorcerer_corner", { clear = true })
   vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = M.set_highlights })
   vim.api.nvim_create_autocmd("VimResized", { group = group, callback = function() draw() end })
+  watch_clicks()
 end
 
 return M

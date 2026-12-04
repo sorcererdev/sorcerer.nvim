@@ -122,8 +122,8 @@ task's counts its earlier runs; one waiting on its question stands still), and t
 the task. The line never takes the cursor, is cut on the left when the editor is narrow, turns to
 `SorcererCornerWaiting` (linked to `WarningMsg`) while the task waits for your answer, and is
 gone when the task ends; its own highlight is `SorcererCorner` (linked to `Comment`). `working
-= { corner = false }` in setup turns it off. A click on the line opens the task buffer, where Neovim
-lets a float take a click without the focus (0.10 and later).
+= { corner = false }` in setup turns it off. A click on the line opens the task buffer (the click also reaches
+the window under the line).
 
 **The task buffer** (`<leader>mlt`, or a click on the corner line) opens the task in a read-only
 window at the bottom, drawn from the same `sorcerer/task`: the title, state, clock and spend; the

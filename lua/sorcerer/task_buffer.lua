@@ -565,11 +565,14 @@ local function show(view)
   draw(state, fresh)
 end
 
--- Whether the server's message VIEW should replace the one drawn: a view of an older task that
--- has ended does not take the place of the task still going.
+-- Whether the server's message VIEW should replace the one drawn: another task's view (an older
+-- task ended, or parked on its question, sent again when its file is saved) does not take the
+-- place of the task whose agent runs, nor of one still going when it has ended itself.
+-- Example: `t7` runs; a view of `t3`, waiting for its answer, leaves `t7` drawn.
 local function takes_the_place(shown, view)
-  if not shown then return true end
-  return not (view.standing == "ended" and shown.standing ~= "ended" and view.task ~= shown.task)
+  if not shown or view.task == shown.task then return true end
+  if agent_runs(shown) then return agent_runs(view) end
+  return not (view.standing == "ended" and shown.standing ~= "ended")
 end
 
 -- A `sorcerer/task` message: drawn when the buffer is on show, else forgotten.
