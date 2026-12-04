@@ -132,7 +132,7 @@ and where it is; the **Files** with `●` on those not saved and the lines added
 closed without saving says its change is lost); and the **Journal**, every entry, the older ones
 folded when they do not fit. Nothing is cut off: `zo` opens a fold and `J` opens the whole
 journal file. Keys: `<CR>` open the file at its first changed line, `d` its diff, `s` save it,
-`S` save every file not saved, `a` go to the question (the same jump as `<leader>mlr`: the cursor on the answer line where you type), `J` the journal, `x` stop the task, `q` close.
+`S` save every file not saved, `a` go to the question (the same jump as `<leader>mlr`: the cursor on the answer line where you type, in the window that shows code), `J` the journal, `x` stop the task, `q` close.
 `s` and `S` write as **Keep this task** does (the same `save`): only buffers with unsaved text,
 never a file closed unsaved, and a task waiting on its question keeps waiting. It is redrawn on every change and keeps the cursor on the same file or step.
 

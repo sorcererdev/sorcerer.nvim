@@ -309,10 +309,17 @@ describe("sorcerer.task_buffer", function()
       started()
       local in_note = where ~= "inline"
       open_it(task({ question = { text = "Rename the table too?", uri = uri("refund.py"), line = 3, inNote = in_note } }))
+      -- the answer line the real server puts the cursor on (0-based line 4, column 0)
+      local at = { line = 4, character = 0 }
+      vim.fn.writefile({ vim.json.encode({ uri = uri("refund.py"), takeFocus = true, selection = { start = at, ["end"] = at } }) },
+        vim.env.FAKE_LSP_REPLIES .. "/window_showDocument.json")
+      local code_window = vim.fn.win_getid(vim.fn.winnr("#"))
       vim.api.nvim_set_current_win(task_buffer.window())
       press("a")
       wait(function() return #commands_run("lackey.goToQuestion") == 1 end)
-      assert.not_equals(task_buffer.window(), vim.api.nvim_get_current_win(), "the jump is made from the code window")
+      wait(function() return vim.api.nvim_buf_get_name(0) == root .. "/models/refund.py" end)
+      assert.equals(5, vim.api.nvim_win_get_cursor(0)[1], "the cursor is on the answer line")
+      assert.equals(code_window, vim.api.nvim_get_current_win(), "the jump is made in the code window")
     end)
   end
 
