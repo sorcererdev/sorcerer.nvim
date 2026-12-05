@@ -394,6 +394,15 @@ describe("sorcerer.task_buffer", function()
     assert.matches("waiting for your answer · 12m00s · %$0%.61 of %$2%.00$", lines_of(buf)[1])
   end)
 
+  it("a spend counted high says so in the header, running and once ended", function()
+    local c = started()
+    local buf = open_it(task({ pricing = "unknownCountedHigh" }))
+    assert.matches("%$0%.61 of %$2%.00 %(price unknown, counted high%)$", lines_of(buf)[1])
+    sent(c, task({ state = "stopped", standing = "ended", pricing = "unknownCountedHigh", spentUsd = 2.1,
+      text = "lackey: stopped" }))
+    assert.matches("stopped .*%$2%.10 of %$2%.00 %(price unknown, counted high%)$", lines_of(buf)[1])
+  end)
+
   it("ticks its clock once a second while the agent runs", function()
     started()
     local buf = open_it(task({ startedAt = os.date("!%Y-%m-%dT%H:%M:%SZ", os.time() - 5) }))
