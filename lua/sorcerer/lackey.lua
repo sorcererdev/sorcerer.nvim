@@ -50,27 +50,28 @@ local function labelled(diagnostics)
   end, diagnostics)
 end
 
-local wrapped_handlers = {}
+-- What each wrapper replaced, kept outside this module (keyed by the wrapper, weakly) so that
+-- a module reload (`:Lazy reload`) wraps the original again instead of the wrapper.
+_G.sorcerer_label_originals = _G.sorcerer_label_originals or setmetatable({}, { __mode = "k" })
+local originals = _G.sorcerer_label_originals
+
 local function label_handler(name)
   local handler = vim.diagnostic.handlers[name]
-  if wrapped_handlers[name] or not handler or not handler.show then return end
-  wrapped_handlers[name] = true
-  local show = handler.show
+  if not handler or not handler.show then return end
+  local show = originals[handler.show] or handler.show
   handler.show = function(namespace, bufnr, diagnostics, handler_opts)
     -- the handler gets every display's options, its own under its name
     local own = type(handler_opts) == "table" and handler_opts[name]
     local sources_itself = type(own) == "table" and own.source ~= nil
     return show(namespace, bufnr, sources_itself and diagnostics or labelled(diagnostics), handler_opts)
   end
+  originals[handler.show] = show
 end
 
 -- The float is no handler: `vim.diagnostic.open_float` takes a `format` of the message, so a
 -- lackey diagnostic gets its label in front there, after the person's own `format`.
-local float_wrapped = false
 local function label_float()
-  if float_wrapped then return end
-  float_wrapped = true
-  local open_float = vim.diagnostic.open_float
+  local open_float = originals[vim.diagnostic.open_float] or vim.diagnostic.open_float
   vim.diagnostic.open_float = function(...)
     local args = { ... }
     local at = type(args[1]) == "table" and 1 or (type(args[2]) == "table" and 2 or nil)
@@ -89,6 +90,7 @@ local function label_float()
     end
     return open_float(unpack(args, 1, math.max(#args, at or 1)))
   end
+  originals[vim.diagnostic.open_float] = open_float
 end
 
 function M.label_marks()
