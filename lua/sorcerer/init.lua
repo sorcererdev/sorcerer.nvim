@@ -47,6 +47,10 @@ M.defaults = {
     -- `:Spellbook status` (the status buffer): a split along the bottom, or the right, or a tab;
     -- SIZE is its height (bottom) or width (right) in lines or columns
     status = { position = "bottom", size = 15 },
+    -- the test results buffer (`spellbook://tests`), shown as a run starts: the same shape
+    tests = { position = "bottom", size = 15 },
+    -- a key that runs tests (`<leader>mt`, `<leader>mT`) first saves the current buffer, only it
+    save_before_test = true,
   },
   -- the grey `⟳ … working` text at the end of a line a server works on: its `⟳` spins (one
   -- 90 ms timer while anything is drawn); false keeps it still. `corner`: while lackey runs a
