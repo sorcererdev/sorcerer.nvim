@@ -60,6 +60,87 @@ describe("sorcerer.lackey", function()
     assert.is_false(sorcerer.defaults.lackey.enabled)
   end)
 
+  -- what is drawn for a lackey mark and a mark of another source on the first line of a buffer
+  local function marked_buffer()
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "x = 1", "y = 2" })
+    vim.api.nvim_set_current_buf(buf)
+    local ns = vim.api.nvim_create_namespace("lackey_spec_marks")
+    vim.diagnostic.set(ns, buf, {
+      { lnum = 0, col = 0, message = "I can do this · ~$0.50 · sonnet", source = "lackey", severity = 3 },
+      { lnum = 1, col = 0, message = "unused", source = "other", severity = 3 },
+    })
+    return buf, ns
+  end
+
+  local function inline_text(buf, ns)
+    local texts = {}
+    local shown = vim.api.nvim_get_namespaces()
+    for name, id in pairs(shown) do
+      if name:find("diagnostic/virtual_text", 1, true) or name:find("virtual_text", 1, true) then
+        for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, id, 0, -1, { details = true })) do
+          for _, chunk in ipairs(mark[4].virt_text or {}) do table.insert(texts, chunk[1]) end
+        end
+      end
+    end
+    return table.concat(texts, "|")
+  end
+
+  it("labels lackey's inline text with its source, whenever inline text is turned on", function()
+    local buf, ns = marked_buffer()
+    vim.diagnostic.config({ virtual_text = false })
+    vim.diagnostic.show(ns, buf)
+    assert.equals("", inline_text(buf, ns))
+    -- turned on after lackey started
+    vim.diagnostic.config({ virtual_text = true })
+    vim.diagnostic.show(ns, buf)
+    local drawn = inline_text(buf, ns)
+    assert.is_truthy(drawn:find("lackey: I can do this", 1, true), drawn)
+    assert.is_nil(drawn:find("lackey: unused", 1, true), drawn)
+    vim.diagnostic.config({ virtual_text = false })
+  end)
+
+  it("does not label inline text twice when the person asks Neovim for the source", function()
+    local buf, ns = marked_buffer()
+    vim.diagnostic.config({ virtual_text = { source = true } })
+    vim.diagnostic.show(ns, buf)
+    local drawn = inline_text(buf, ns)
+    assert.is_nil(drawn:find("lackey: lackey:", 1, true), drawn)
+    assert.is_truthy(drawn:find("lackey: I can do this", 1, true), drawn)
+    vim.diagnostic.config({ virtual_text = false })
+  end)
+
+  it("labels once after the module is loaded again", function()
+    package.loaded["sorcerer.lackey"] = nil
+    require("sorcerer.lackey").label_marks()
+    require("sorcerer.lackey").label_marks()
+    local buf, ns = marked_buffer()
+    vim.diagnostic.config({ virtual_text = true })
+    vim.diagnostic.show(ns, buf)
+    local drawn = inline_text(buf, ns)
+    assert.is_truthy(drawn:find("lackey: I can do this", 1, true), drawn)
+    assert.is_nil(drawn:find("lackey: lackey:", 1, true), drawn)
+    vim.diagnostic.config({ virtual_text = false })
+    vim.api.nvim_win_set_cursor(0, { 1, 0 })
+    local _, win = vim.diagnostic.open_float({ scope = "line" })
+    local text = table.concat(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false), "\n")
+    assert.is_truthy(text:find("lackey: I can do this", 1, true), text)
+    assert.is_nil(text:find("lackey: lackey:", 1, true), text)
+    vim.api.nvim_win_close(win, true)
+  end)
+
+  it("labels lackey's mark in the float", function()
+    local buf = marked_buffer()
+    vim.api.nvim_win_set_cursor(0, { 1, 0 })
+    local _, win = vim.diagnostic.open_float({ scope = "line" })
+    local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false)
+    local text = table.concat(lines, "\n")
+    assert.is_truthy(text:find("lackey: I can do this", 1, true), text)
+    assert.is_nil(text:find("lackey: lackey:", 1, true), text)
+    vim.api.nvim_win_close(win, true)
+    assert.is_truthy(buf)
+  end)
+
   it("starts on a root with debounce 0 and says what it draws", function()
     local root, c = started()
     assert.equals(root, c.config.root_dir)

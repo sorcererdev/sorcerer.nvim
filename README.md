@@ -556,6 +556,8 @@ file it changed keeps the task, and **Keep this task** saves them for you when y
 never saves by itself). A file you closed without saving has lost the task's change: the action's
 title and a message say so, and it is not listed.
 
+lackey's marks say what they mean without a `lackey: ` in front (the source is `lackey`); where Neovim draws them (inline text, virtual lines, the float) sorcerer puts `lackey: ` before them, unless your own config of that display sets `source` (to `true`, `false` or `"if_many"`: then Neovim decides). A plugin that replaces Neovim's inline-text or virtual-lines handler after sorcerer's setup draws without the label.
+
 The plugin starts `lackey lsp` with `debounce_text_changes = 0` and on every buffer under the
 root, as for conjure, and draws what the server sends only to it: grey suggested lines under a
 line (`SorcererGhost`, linked to `Comment`; gone at your next edit of the line), notes (a
