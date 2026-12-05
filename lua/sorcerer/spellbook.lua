@@ -28,7 +28,7 @@ function M.attach(buf)
   local root = M.root(buf)
   if not root then return end
   if not require("sorcerer.program").runnable("spellbook", opts.cmd) then return end
-  vim.lsp.start({
+  vim.lsp.start(vim.tbl_extend("error", {
     name = "spellbook",
     cmd = opts.cmd,
     root_dir = root,
@@ -38,7 +38,7 @@ function M.attach(buf)
       ["spellbook.model"] = function(cmd, ctx) M.model(cmd.arguments and cmd.arguments[1], ctx) end,
       ["spellbook.open"] = function(cmd, ctx) M.open_step(cmd.arguments, ctx) end,
     },
-  }, { bufnr = buf })
+  }, require("sorcerer.spellbook_tests").client_config()), { bufnr = buf })
 end
 
 -- A file written for the first time (a new file, which has no client until it is on disk) is
@@ -770,6 +770,7 @@ function M.setup(o)
     if sub == "sync" then return M.sync() end
     if sub == "model" then return M.model(c.fargs[1]) end
     if sub == "status" then return require("sorcerer.spellbook_status").command(c.fargs[1]) end
+    if sub == "test" then return require("sorcerer.spellbook_tests").command(c.fargs[1]) end
     if sub == "fix" then
       local given = {}
       for _, arg in ipairs(c.fargs) do
@@ -778,15 +779,21 @@ function M.setup(o)
       end
       return M.fix_here(given)
     end
-    say("spellbook: use `:Spellbook new [generator] [input=value…]`, `:Spellbook fix [input=value…]`, `:Spellbook sync`, `:Spellbook model [name]`, `:Spellbook status [Root]`, `:Spellbook check [file…]` or `:Spellbook holes`", vim.log.levels.WARN)
+    say("spellbook: use `:Spellbook new [generator] [input=value…]`, `:Spellbook fix [input=value…]`, `:Spellbook sync`, `:Spellbook model [name]`, `:Spellbook status [Root]`, `:Spellbook test [here|file|all|last|failed|stop|results|quickfix]`, `:Spellbook check [file…]` or `:Spellbook holes`", vim.log.levels.WARN)
   end, {
     nargs = "*",
     complete = function(lead, line)
+      local tests = require("sorcerer.spellbook_tests")
+      local test_lead = line:match("^%s*Spellbook%s+test%s+(%S*)$")
+      if test_lead then
+        return vim.tbl_filter(function(s) return vim.startswith(s, test_lead) end, tests.subcommands)
+      end
       if not line:match("^%s*Spellbook%s+%S*$") then return {} end
-      return vim.tbl_filter(function(s) return vim.startswith(s, lead) end, { "new", "fix", "sync", "model", "status", "check", "holes" })
+      return vim.tbl_filter(function(s) return vim.startswith(s, lead) end, { "new", "fix", "sync", "model", "status", "test", "check", "holes" })
     end,
     desc = "spellbook: write a generator's files",
   })
+  require("sorcerer.spellbook_tests").setup()
   require("sorcerer.program").forget()
   local group = vim.api.nvim_create_augroup("sorcerer_spellbook", { clear = true })
   vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile", "BufWritePost", "BufEnter" }, {

@@ -29,6 +29,8 @@
 # first (the name or path with "/" written "__": Workout, src__features__workouts__domain__workout.rs),
 # else from workspace_executeCommand_spellbook.model.json. The code actions of a file are
 # textDocument_codeAction.json, as for any request.
+# A spellbook.test, once answered, sends each params of $FAKE_LSP_REPLIES/testRun_notifications.json
+# (a list) as a sorcerer/testRun notification, as the real server draws a run.
 import json
 import os
 import sys
@@ -210,3 +212,6 @@ while True:
         if method == "workspace/executeCommand" and msg["params"]["command"] == "lackey.goToQuestion" and canned("window_showDocument.json"):
             send({"jsonrpc": "2.0", "id": "srv-show", "method": "window/showDocument", "params": canned("window_showDocument.json")})
         send({"jsonrpc": "2.0", "id": msg["id"], "result": reply_for(method, msg["params"])})
+        if method == "workspace/executeCommand" and msg["params"]["command"] == "spellbook.test":
+            for params in canned("testRun_notifications.json") or []:
+                send({"jsonrpc": "2.0", "method": "sorcerer/testRun", "params": params})
