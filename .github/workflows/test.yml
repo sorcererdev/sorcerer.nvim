@@ -5,6 +5,12 @@ on:
   pull_request:
 
 jobs:
+  conflict-markers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/conflict-markers
+      - run: bash scripts/conflict-markers-test
   test:
     runs-on: ubuntu-latest
     strategy:
