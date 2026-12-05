@@ -101,6 +101,24 @@ describe("test results buffer", function()
     assert.same({ "run two", "two more" }, drawn())
   end)
 
+  it("draws the runs of a restarted server, whose run numbers start again at 1", function()
+    start()
+    local real = vim.lsp.get_client_by_id
+    local restarted = client().id + 100
+    -- The restarted server is a second client of the same root; it is stood in for by the one
+    -- running, under another id.
+    vim.lsp.get_client_by_id = function(id) return real(id == restarted and client().id or id) end
+    local function from(id, params) tests.handle(id, params) end
+    from(client().id, { run = 5, started = "five", lines = { line("run five") } })
+    from(restarted, { run = 1, started = "one again", lines = { line("run one of the new server") } })
+    assert.same({ "run one of the new server" }, drawn())
+    -- A stale run of the same client is still dropped.
+    from(restarted, { run = 0, append = { line("stale") } })
+    from(restarted, { run = 2, append = { line("two") } })
+    vim.lsp.get_client_by_id = real
+    assert.same({ "run one of the new server", "two" }, drawn())
+  end)
+
   it("colours the spans by role, counting UTF-16 units into bytes", function()
     start()
     -- `✗` is one UTF-16 unit and three bytes; `𝔸` is two units and four bytes

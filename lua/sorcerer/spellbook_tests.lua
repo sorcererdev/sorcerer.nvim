@@ -37,7 +37,7 @@ local GROUPS = {
   key = "SorcererTestKey",
 }
 
--- every project root's results: root -> { client, buf, win, work_win, run, lines, folds }
+-- every project root's results: root -> { client, buf, win, work_win, run, run_client, lines, folds }
 local states = {}
 
 local function say(text, level)
@@ -369,6 +369,9 @@ function M.handle(client_id, params)
   local client = vim.lsp.get_client_by_id(client_id)
   if not client or type(params) ~= "table" or type(params.run) ~= "number" then return end
   local state = state_of(client)
+  -- Run numbers start at 1 for each server process, so a restarted server's runs are below the
+  -- last one seen; the latest run is only compared with runs of the same client.
+  if state.run_client ~= client_id then state.run, state.run_client = 0, client_id end
   if params.run < state.run then return end
   state.run = params.run
   if params.started then
