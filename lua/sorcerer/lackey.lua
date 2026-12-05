@@ -35,6 +35,69 @@ function M.root(buf)
   return vim.fs.root(buf, ".sorcerer") or vim.fs.root(buf, ".git")
 end
 
+-- Lackey's marks are messages without "lackey: " in front: their source is `lackey` and an
+-- editor prints it, but Neovim shows a source only when asked. So where Neovim draws a diagnostic
+-- (inline text, virtual lines, the float) lackey's carry their source in front
+-- (`lackey: I can do this · ~$0.50 · sonnet`), unless the person's config of that display says
+-- `source` itself (then Neovim does it). This wraps the drawing, so it holds whenever and however
+-- a display is turned on, and a display turned off stays off.
+local LABEL = "lackey: "
+
+local function labelled(diagnostics)
+  return vim.tbl_map(function(d)
+    if d.source ~= "lackey" then return d end
+    return vim.tbl_extend("force", d, { message = LABEL .. d.message })
+  end, diagnostics)
+end
+
+-- What each wrapper replaced, kept outside this module (keyed by the wrapper, weakly) so that
+-- a module reload (`:Lazy reload`) wraps the original again instead of the wrapper.
+_G.sorcerer_label_originals = _G.sorcerer_label_originals or setmetatable({}, { __mode = "k" })
+local originals = _G.sorcerer_label_originals
+
+local function label_handler(name)
+  local handler = vim.diagnostic.handlers[name]
+  if not handler or not handler.show then return end
+  local show = originals[handler.show] or handler.show
+  handler.show = function(namespace, bufnr, diagnostics, handler_opts)
+    -- the handler gets every display's options, its own under its name
+    local own = type(handler_opts) == "table" and handler_opts[name]
+    local sources_itself = type(own) == "table" and own.source ~= nil
+    return show(namespace, bufnr, sources_itself and diagnostics or labelled(diagnostics), handler_opts)
+  end
+  originals[handler.show] = show
+end
+
+-- The float is no handler: `vim.diagnostic.open_float` takes a `format` of the message, so a
+-- lackey diagnostic gets its label in front there, after the person's own `format`.
+local function label_float()
+  local open_float = originals[vim.diagnostic.open_float] or vim.diagnostic.open_float
+  vim.diagnostic.open_float = function(...)
+    local args = { ... }
+    local at = type(args[1]) == "table" and 1 or (type(args[2]) == "table" and 2 or nil)
+    local given = at and args[at] or {}
+    local global = vim.diagnostic.config().float
+    local settings = vim.tbl_extend("force", type(global) == "table" and global or {}, given)
+    if settings.source == nil then
+      local format = settings.format
+      given = vim.tbl_extend("force", given, {
+        format = function(d)
+          local message = format and format(d) or d.message
+          return d.source == "lackey" and message and (LABEL .. message) or message
+        end,
+      })
+      args[at or 1] = given
+    end
+    return open_float(unpack(args, 1, math.max(#args, at or 1)))
+  end
+  originals[vim.diagnostic.open_float] = open_float
+end
+
+function M.label_marks()
+  for _, name in ipairs({ "virtual_text", "virtual_lines" }) do label_handler(name) end
+  label_float()
+end
+
 -- The client config lackey adds to sorcerer/working's: the notifications it handles.
 function M.client_config()
   local config = require("sorcerer.working").client_config()
@@ -213,6 +276,7 @@ end
 -- OPTS is the `lackey` table of setup.
 function M.setup(o)
   opts = o
+  M.label_marks()
   work, latest, ghosts = {}, nil, {}
   M.set_highlights()
   local group = vim.api.nvim_create_augroup("sorcerer_lackey", { clear = true })
