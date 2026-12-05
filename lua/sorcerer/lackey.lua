@@ -35,6 +35,29 @@ function M.root(buf)
   return vim.fs.root(buf, ".sorcerer") or vim.fs.root(buf, ".git")
 end
 
+-- Setting SETTING (a diagnostic display's option: a table, true, false, nil) with the source shown,
+-- unless it is off, a function, or already says whether to show the source.
+local function showing_source(setting)
+  if setting == false or type(setting) == "function" then return setting end
+  local table_ = type(setting) == "table" and setting or {}
+  if table_.source ~= nil then return setting end
+  return vim.tbl_extend("force", table_, { source = true })
+end
+
+-- Lackey's marks are messages without a "lackey: " in front: the server's mark source is
+-- `lackey`, and Neovim shows a source only when asked. In lackey's own diagnostic namespace the
+-- inline text and the float show it (`lackey: I can do this · ~$0.50 · sonnet`), whatever else
+-- the person's diagnostic config says; a display they turned off stays off.
+function M.show_source(client)
+  local ns = vim.lsp.diagnostic.get_namespace(client.id)
+  local global = vim.diagnostic.config() or {}
+  local config = { float = showing_source(global.float) }
+  for _, display in ipairs({ "virtual_text", "virtual_lines" }) do
+    if global[display] then config[display] = showing_source(global[display]) end
+  end
+  vim.diagnostic.config(config, ns)
+end
+
 -- The client config lackey adds to sorcerer/working's: the notifications it handles.
 function M.client_config()
   local config = require("sorcerer.working").client_config()
@@ -47,6 +70,7 @@ function M.client_config()
     goToQuestion = keys.lhs("lackey_question"),
     sendAnswer = keys.lhs("do"),
   }
+  config.on_init = function(client) M.show_source(client) end
   config.handlers["sorcerer/ghost"] = function(_, result) M.ghost(result) end
   config.handlers["sorcerer/note"] = function(_, result) M.note(result) end
   config.handlers["sorcerer/showDiff"] = function(_, result) M.show_diff(result) end

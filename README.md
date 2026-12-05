@@ -507,7 +507,7 @@ line`; put the request above the function, start it with what to do, or label th
 Write in your code: a comment, a sentence in a docstring, an empty body. On idle lackey asks
 Jev what it is; on save it answers a question (written under it, or in a note that opens
 beside your code with the cursor left where it was, as Jev places it) or checks a claim, in
-the margin (source `lackey`), and an instruction is offered as the code action `lackey: do this · ~$0.50 ·
+the margin (source `lackey`: lackey's messages leave out the `lackey: ` and sorcerer turns the source on for lackey's inline text and float, unless your own diagnostic config sets `source`), and an instruction is offered as the code action `lackey: do this · ~$0.50 ·
 sonnet`. Accepting runs a task: its changes land in your buffers (unsaved, `u` undoes them), the
 status line says what it does, a question it asks is choices on a line or a list, and at the end
 a `✦ lackey changed this line in task "…"` mark on each changed file offers **Show diff** (the file before the task
