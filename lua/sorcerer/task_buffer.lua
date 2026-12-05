@@ -70,8 +70,8 @@ local function state_text(view)
 end
 
 -- The spend against the cap, and how it was counted: `$0.61 of $2.00`, or
--- `$0.61 of $2.00 (price unknown, counted high)` while a model the task used has no known price,
--- so lackey counts its calls at the dearest known one.
+-- `$0.61 of $2.00 (price unknown, counted high)` when a model the task used has no known price,
+-- so lackey counts its calls at the dearest known one (running or ended: the server says which).
 local function spend_text(view)
   local spend = ("$%.2f of $%.2f"):format(view.spentUsd, view.capUsd)
   if view.pricing == "unknownCountedHigh" then return spend .. " (price unknown, counted high)" end
