@@ -2,11 +2,12 @@
 --
 --   <leader>m   the common ones: a do this, or send your answer (lackey) · f fix this · g generate… (spellbook) ·
 --               m the status of the aggregate flow (spellbook) · n conjure (do the next step) · u undo the last change · w why is this flagged? (scry) ·
---               q stop the running task (lackey)
+--               q stop the running task (lackey) · t run the tests for this code · T run this file's tests ·
+--               j go to the tests, and back · r show or hide the test results (spellbook)
 --   <leader>ms  scry: w why · r review this file now · x dismiss · l list findings · c show code
 --   <leader>mc  conjure: n conjure (do the next step) · t try again with more effort · u undo · w why
 --   <leader>mb  spellbook: g generate · f fix · k check this file · s sync regions · h list holes ·
---               m status
+--               m status · t test here · T test this file · j go to the tests · r test results
 --   <leader>ml  lackey: a do this / send an answer · r go to lackey's question · q stop · d show the diff · z undo the task · j journal ·
 --               o open the answer · x dismiss · l label what you wrote · t show the task
 --
@@ -46,6 +47,10 @@ M.table_of_keys = {
   { name = "undo", key = "u", tool = writers, run = "undo_last", desc = "undo the last change" },
   { name = "why", key = "w", tool = "scry", title = "scry: Show why", none = "scry: no finding on this line", desc = "why is this flagged?" },
   { name = "stop", key = "q", tool = "lackey", title = "lackey: Stop this task", desc = "stop the running task" },
+  { name = "test", key = "t", tool = "spellbook", run = "test_here", desc = "run the tests for this code" },
+  { name = "test_file", key = "T", tool = "spellbook", run = "test_file", desc = "run this file's tests" },
+  { name = "go_to_tests", key = "j", tool = "spellbook", run = "go_to_tests", desc = "go to the tests, and back" },
+  { name = "test_results", key = "r", tool = "spellbook", run = "test_results", desc = "show or hide the test results" },
   -- scry
   { name = "scry_why", key = "sw", tool = "scry", title = "scry: Show why", none = "scry: no finding on this line", desc = "why is this flagged?" },
   { name = "scry_review", key = "sr", tool = "scry", run = "review", desc = "review this file now" },
@@ -64,6 +69,10 @@ M.table_of_keys = {
   { name = "spellbook_sync", key = "bs", tool = "spellbook", cmd = "Spellbook sync", desc = "sync regions" },
   { name = "spellbook_holes", key = "bh", tool = "spellbook", cmd = "Spellbook holes", desc = "list holes" },
   { name = "spellbook_status", key = "bm", tool = "spellbook", cmd = "Spellbook status", desc = "status of the aggregate flow" },
+  { name = "spellbook_test", key = "bt", tool = "spellbook", run = "test_here", desc = "run the tests for this code" },
+  { name = "spellbook_test_file", key = "bT", tool = "spellbook", run = "test_file", desc = "run this file's tests" },
+  { name = "spellbook_go_to_tests", key = "bj", tool = "spellbook", run = "go_to_tests", desc = "go to the tests, and back" },
+  { name = "spellbook_test_results", key = "br", tool = "spellbook", run = "test_results", desc = "show or hide the test results" },
   -- lackey
   { name = "lackey_do", key = "la", tool = "lackey", title = "lackey: do this", also = send_answer, prefix = true, none = no_offer, desc = "do this" },
   { name = "lackey_question", key = "lr", tool = "lackey", title = "lackey: Go to lackey's question", desc = "go to lackey's question" },
@@ -225,6 +234,10 @@ local runs = {
   spellbook_fix = function() require("sorcerer.spellbook").fix_here() end,
   check_file = function() require("sorcerer.spellbook").check_file() end,
   show_task = function() require("sorcerer.lackey").show_task() end,
+  test_here = function() require("sorcerer.spellbook_tests").key_run("here") end,
+  test_file = function() require("sorcerer.spellbook_tests").key_run("file") end,
+  go_to_tests = function() require("sorcerer.spellbook_tests").go_to_tests() end,
+  test_results = function() require("sorcerer.spellbook_tests").toggle() end,
 }
 
 -- What key ONE does when pressed.

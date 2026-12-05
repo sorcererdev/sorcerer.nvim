@@ -153,6 +153,10 @@ product's name.
 | `<leader>mu` | undo the last change, whichever tool made it, and say which | conjure, lackey, spellbook |
 | `<leader>mw` | why is this flagged? scry's explanation of the finding on the line | scry |
 | `<leader>mq` | stop the running task | lackey |
+| `<leader>mt` | run the tests for the code under the cursor (the same as the code action **spellbook: Test here**) | spellbook |
+| `<leader>mT` | run this file's tests (**spellbook: Test this file**) | spellbook |
+| `<leader>mj` | go to the tests, and back: from code to its tests, from a test to its code (a list to pick from when there are several, a new buffer when the file is not there yet) | spellbook |
+| `<leader>mr` | show or hide the test results (`:Spellbook test results`) | spellbook |
 | **scry** | | |
 | `<leader>msw` | why is this flagged? (**scry: Show why**) | scry |
 | `<leader>msr` | review this file now (a file with unsaved changes is saved, which reviews it) | scry |
@@ -171,6 +175,7 @@ product's name.
 | `<leader>mbs` | sync regions (`:Spellbook sync`) | spellbook |
 | `<leader>mbh` | list holes: `:Spellbook holes`, the open holes into the quickfix list | spellbook |
 | `<leader>mbm` | the status buffer (`:Spellbook status`), as `<leader>mm` | spellbook |
+| `<leader>mbt` `<leader>mbT` `<leader>mbj` `<leader>mbr` | run the tests here, run this file's tests, go to the tests, show or hide the results: as `<leader>mt` `mT` `mj` `mr` | spellbook |
 | **lackey** | | |
 | `<leader>mla` | do this, or send your answer to a question (as `<leader>ma`) | lackey |
 | `<leader>mlr` | go to lackey's question: the cursor lands on the answer line under it (saving never sends; `<leader>ma` does) | lackey |
@@ -444,6 +449,38 @@ workouts · Workout                                      2 of 4 steps done
   the status on the step it applied, or on its first hole. A step that left no hole is checked at
   once in a trusted project. Needs a spellbook that serves `spellbook.status`.
 
+**Tests.** spellbook runs a project's tests (with the runner the project's packs name) and
+this plugin draws the run. `<leader>mt` runs the tests of the code under the cursor,
+`<leader>mT` those of the file, `:Spellbook test [here|file|all|last|failed|stop|results|quickfix]`
+the same and more (`here` is the default). A key that runs tests first saves the current
+buffer, and only it (`spellbook.save_before_test = false` turns that off); when a file the run
+covers has unsaved changes the results header says so. The server offers the same as code
+actions on every line of a file with tests (**spellbook: Test here**, **Test this file**,
+**Go to tests**, in a test file **Go to the code**).
+
+The run is drawn in `spellbook://tests` (filetype `sorcerer-tests`), a read-only buffer made on
+a project's first run and kept when its window closes (`<leader>mr` shows or hides it; the
+first time after a restart it is filled from the server's last run). It opens in a split like
+the status buffer's (`spellbook.tests`) when a run starts, without taking the cursor from your
+code, and fills as the run goes. Every sentence in it is the server's; the colours are its
+roles' highlight groups:
+
+| group | by default | |
+|---|---|---|
+| `SorcererTestPassed` `SorcererTestFailed` `SorcererTestBroken` | `DiagnosticOk` `DiagnosticError` `DiagnosticWarn` | the mark of a test that passed, failed, or could not run |
+| `SorcererTestSkipped` `SorcererTestOutput` `SorcererTestDim` | `Comment` | skipped tests, a test's output, quiet text |
+| `SorcererTestName` | `Bold` | a test's name |
+| `SorcererTestMessage` | `DiagnosticError`'s colour, bold | a failure's message |
+| `SorcererTestLocation` `SorcererTestKey` | `Underlined` `Special` | a place a line goes to, a key named in the text |
+
+Define one yourself to change it; they are set again after a colourscheme. Long output is
+folded under the test it belongs to (closed; `zo` opens it). Keys in the buffer: `<CR>` goes to
+the line's place, in the window the run came from; `r` runs the last run again; `f` runs only
+what failed; `x` stops the run; `q` closes the window. Failures also arrive as ordinary
+diagnostics (source `spellbook test`) on the lines that failed, and
+`:Spellbook test quickfix` lists the failed tests of the last run, each with its place, in the
+quickfix list. Needs sorcerer 0.16.1 or newer.
+
 **Holes work like snippet placeholders.** After the apply you land on the first hole's
 placeholder, selected (select mode): type and it is replaced. `<Tab>` moves to the next hole,
 `<S-Tab>` back; the message line says where you are, `hole 1 of 3 · field: its first input · type
@@ -464,6 +501,8 @@ buffer-local map you had on those keys is put back at the end. No session runs w
 | `spellbook.conjure_holes` | `false` | conjure the first hole after `:Spellbook new` |
 | `spellbook.hole_keys` | `{ next = "<Tab>", prev = "<S-Tab>" }` | the keys between holes after `:Spellbook new`; `false` = no session |
 | `spellbook.status` | `{ position = "bottom", size = 15 }` | where `:Spellbook status` opens: a split along the `"bottom"` (`size` lines high), at the `"right"` (`size` columns wide) or in a `"tab"` |
+| `spellbook.tests` | `{ position = "bottom", size = 15 }` | where the test results open, as `spellbook.status` |
+| `spellbook.save_before_test` | `true` | the keys that run tests (`<leader>mt`, `<leader>mT`) first save the current buffer |
 | `spellbook.window` | `true` | `:Spellbook new` opens the window on a screen of 110 columns or more; `false` = the pickers, one input at a time |
 | `fixes_first` | `true` | the code-action menu lists each server's quick fixes together (preferred first, servers with a preferred fix first), then the rest; `false` = Neovim's order |
 
