@@ -18,8 +18,14 @@ local M = {}
 
 local spellbook = require("sorcerer.spellbook")
 
--- the apply from code still waiting for its holes to be filled: `{ client_id, root, flow, step }`
-local remembered = nil
+-- The applies from code still waiting for their holes to be filled, one per client and root:
+-- `{ [client_id .. " " .. root] = { client_id, root, flow, step } }`. A second apply on the same
+-- root takes the place of the first; one on another root leaves it.
+local remembered = {}
+
+local function key_of(client_id, root)
+  return client_id .. " " .. root
+end
 
 local function say(text, level)
   vim.notify(text, level or vim.log.levels.INFO)
@@ -48,13 +54,17 @@ local function with_status(client, root, file, handler)
   end)
 end
 
--- The flow and step of PAYLOAD that FORM (`{ generator, given }`) opens, as long as the step is
--- not done; nil when the status has none.
+-- The flow and step of PAYLOAD that FORM (`{ generator, given }`) is the next of: the first step
+-- of a flow that is not done, when it opens that generator (two steps may share one); nil when
+-- the status has none.
 local function step_of_form(payload, form)
   for _, flow in ipairs(payload.flows or {}) do
     for _, step in ipairs(flow.steps) do
-      local enter = step.enter or {}
-      if enter.form and enter.form.generator == form.generator and step.status ~= "done" then return flow, step end
+      if step.status ~= "done" then
+        local enter = step.enter or {}
+        if enter.form and enter.form.generator == form.generator then return flow, step end
+        break
+      end
     end
   end
 end
@@ -70,17 +80,13 @@ end
 
 -- ---- the code lens ----
 
--- Draw the lenses of every buffer CLIENT is attached to again. A 0.12 Neovim
--- redraws them itself when the server asks; an older one is asked to.
+-- Draw the lenses of every buffer CLIENT is attached to again, on a Neovim before 0.12. A 0.12
+-- Neovim draws them again by itself when the server asks (`workspace/codeLens/refresh`, which the
+-- server sends after a check), and has no call that forces it.
 local function redraw_lenses(client)
+  if vim.lsp.codelens.enable then return end
   for buf in pairs(client.attached_buffers or {}) do
-    if vim.api.nvim_buf_is_valid(buf) then
-      if vim.lsp.codelens.enable then
-        pcall(vim.lsp.codelens.enable, true, { bufnr = buf })
-      else
-        pcall(vim.lsp.codelens.refresh, { bufnr = buf })
-      end
-    end
+    if vim.api.nvim_buf_is_valid(buf) then pcall(vim.lsp.codelens.refresh, { bufnr = buf }) end
   end
 end
 
@@ -194,14 +200,17 @@ end
 
 -- ---- the check after an apply from code ----
 
--- What is remembered, for a spec: `{ client_id, root, flow, step }` or nil.
-function M.remembered()
-  return remembered and vim.deepcopy(remembered) or nil
+-- What is remembered, for a spec: the entry (`{ client_id, root, flow, step }`) of ROOT, or the
+-- only one when ROOT is nil; nil when there is none.
+function M.remembered(root)
+  for _, entry in pairs(remembered) do
+    if root == nil or entry.root == root then return vim.deepcopy(entry) end
+  end
 end
 
--- Forget the remembered step (for a spec).
+-- Forget everything remembered (for a spec).
 function M.forget()
-  remembered = nil
+  remembered = {}
 end
 
 -- After an apply started from code (FROM_CODE: `{ root, flow, step, trusted }`) that left
@@ -209,41 +218,71 @@ end
 -- trusted project.
 function M.after_apply(client, from_code, holes_left)
   if holes_left > 0 then
-    remembered = { client_id = client.id, root = from_code.root, flow = from_code.flow, step = from_code.step }
+    remembered[key_of(client.id, from_code.root)] = { client_id = client.id, root = from_code.root, flow = from_code.flow, step = from_code.step }
   elseif from_code.trusted then
     M.check(client, from_code.flow, from_code.root, from_code.step)
   end
 end
 
--- True when the status PAYLOAD says the check of the remembered step MINE comes next.
-local function checks_next(payload, mine)
+-- True when the status PAYLOAD says the check of the remembered step ENTRY comes next.
+local function checks_next(payload, entry)
   local action = payload.next and payload.next["do"]
   local check = action and action.check
-  return check ~= nil and check.sequence == mine.flow and check.step == mine.step
+  return check ~= nil and check.sequence == entry.flow and check.step == entry.step
 end
 
--- True when the status PAYLOAD still points at holes: the remembered step is not finished.
-local function holes_next(payload)
+-- True when the status PAYLOAD points at a hole of the remembered step ENTRY: its own holes are
+-- listed under it, and a hole of any other step means next has moved on.
+local function holes_of_the_step_next(payload, entry)
   local action = payload.next and payload.next["do"]
-  return action ~= nil and action.hole ~= nil
+  local hole = action and action.hole
+  if not hole then return false end
+  local step = step_numbered(payload, entry.flow, entry.step)
+  for _, own in ipairs(step and step.holes or {}) do
+    if own.file == hole.path and own.line == hole.line then return true end
+  end
+  return false
 end
 
--- A file of the project was saved: when something is remembered, ask where the root stands. The
--- check of the remembered step runs once, and it is forgotten before it runs; once the next
--- step is anything but its holes or its check, it is forgotten without a check.
-local function saved(buf)
-  local mine = remembered
-  local client = mine and vim.lsp.get_client_by_id(mine.client_id)
-  if not client or spellbook.root(buf) ~= client.config.root_dir then return end
-  with_status(client, mine.root, nil, function(payload)
-    if remembered ~= mine then return end
-    if holes_next(payload) then return end
-    remembered = nil
-    if checks_next(payload, mine) then M.check(client, mine.flow, mine.root, mine.step) end
+-- Ask the status of ENTRY's root for a save; HANDLER(payload). A stop is not said: a check in the
+-- background stays silent, and the entry is forgotten.
+local function quiet_status(client, entry, handler)
+  spellbook.command(client, "spellbook.status", { entry.root, vim.NIL }, function(payload)
+    if payload.stop then
+      remembered[key_of(entry.client_id, entry.root)] = nil
+      return
+    end
+    handler(payload)
   end)
 end
 
+-- A file of the project was saved: for each remembered entry of its project, ask where the root
+-- stands. The check of the remembered step runs once, and it is forgotten before it runs; once
+-- the next step is anything but that step's holes or its check, it is forgotten without a check.
+local function saved(buf)
+  for key, entry in pairs(remembered) do
+    local client = vim.lsp.get_client_by_id(entry.client_id)
+    if not client then
+      remembered[key] = nil
+    elseif spellbook.root(buf) == client.config.root_dir then
+      quiet_status(client, entry, function(payload)
+        if remembered[key] ~= entry then return end
+        if holes_of_the_step_next(payload, entry) then return end
+        remembered[key] = nil
+        if checks_next(payload, entry) then M.check(client, entry.flow, entry.root, entry.step) end
+      end)
+    end
+  end
+end
+
 -- ---- setup ----
+
+-- Forget what is remembered for the client CLIENT_ID (it stopped or let go of its last buffer).
+local function forget_client(client_id)
+  for key, entry in pairs(remembered) do
+    if entry.client_id == client_id then remembered[key] = nil end
+  end
+end
 
 -- The lens of each spellbook buffer, and the handler of saves.
 function M.setup()
@@ -253,6 +292,15 @@ function M.setup()
     callback = function(args)
       local client = vim.lsp.get_client_by_id(args.data.client_id)
       if client and client.name == "spellbook" and M.supported(client) then show_lenses(client, args.buf) end
+    end,
+  })
+  vim.api.nvim_create_autocmd("LspDetach", {
+    group = group,
+    callback = function(args)
+      local client = vim.lsp.get_client_by_id(args.data.client_id)
+      if not (client and client.name == "spellbook") then return end
+      local others = vim.tbl_filter(function(buf) return buf ~= args.buf end, vim.tbl_keys(client.attached_buffers or {}))
+      if #others == 0 then forget_client(client.id) end
     end,
   })
   vim.api.nvim_create_autocmd("BufWritePost", { group = group, callback = function(args) saved(args.buf) end })

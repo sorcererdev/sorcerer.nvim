@@ -34,6 +34,12 @@ local function now_says(payload)
   vim.fn.writefile({ vim.json.encode(payload) }, vim.env.FAKE_LSP_REPLIES .. "/workspace_executeCommand_spellbook.status.json")
 end
 
+-- PAYLOAD with HOLES (`{ file, line, column }`) listed under its step NUMBER
+local function with_holes(payload, number, holes)
+  payload.flows[1].steps[number].holes = holes
+  return payload
+end
+
 local function checks(log) return S.logged(log, "spellbook.check") end
 
 describe("sorcerer.spellbook_next", function()
@@ -153,14 +159,15 @@ describe("sorcerer.spellbook_next", function()
   it("next on a check step runs it and redraws the lens", function()
     local client = start({ ["spellbook.status"] = status({ check = { sequence = "aggregate", root = "Workout", step = 2 } }) })
     local redrawn = 0
-    local enable, refresh = vim.lsp.codelens.enable, vim.lsp.codelens.refresh
-    if enable then vim.lsp.codelens.enable = function() redrawn = redrawn + 1 end end
+    -- Neovim 0.12 redraws a lens when the server asks (workspace/codeLens/refresh), so the plugin
+    -- asks only where `codelens.enable` does not exist: that redraw is the part tested here
+    local refresh = vim.lsp.codelens.refresh
     vim.lsp.codelens.refresh = function() redrawn = redrawn + 1 end
     local ok, err = pcall(function()
       next_step.run(client, "Workout")
-      S.wait(function() return #checks(log) == 1 and redrawn > 0 end)
+      S.wait(function() return #checks(log) == 1 and (vim.lsp.codelens.enable ~= nil or redrawn > 0) end)
     end)
-    vim.lsp.codelens.enable, vim.lsp.codelens.refresh = enable, refresh
+    vim.lsp.codelens.refresh = refresh
     assert.is_true(ok, err)
     assert.same({ "aggregate", "Workout", 2 }, checks(log)[1])
     S.wait(function() return vim.tbl_contains(messages, "◐ Persistence  workout_repo.rs") end)
@@ -199,7 +206,7 @@ describe("sorcerer.spellbook_next", function()
       assert.same({ root = "Workout", flow = "aggregate", step = 2 }, { root = next_step.remembered().root, flow = next_step.remembered().flow, step = next_step.remembered().step })
       assert.equals(0, #checks(log))
       -- a save while a hole is left: nothing, and it is still remembered
-      now_says(status({ hole = { path = "src/c.py", line = 1, column = 1 } }))
+      now_says(with_holes(status({ hole = { path = "src/c.py", line = 1, column = 1 } }), 2, { { file = "src/c.py", line = 1, column = 1 } }))
       save_a_file()
       S.wait(function() return #S.logged(log, "spellbook.status") >= 2 end)
       assert.equals(0, #checks(log))
@@ -222,6 +229,56 @@ describe("sorcerer.spellbook_next", function()
       S.wait(function() return next_step.remembered() == nil end)
       vim.wait(300)
       assert.equals(0, #checks(log))
+    end)
+
+    it("a save after next moved on to a later step's hole forgets, and a later check runs nothing", function()
+      apply_from_code(hole)
+      S.wait(function() return next_step.remembered() ~= nil end)
+      -- step 2 is done by hand; next is step 3's hole (listed under step 3)
+      now_says(with_holes(status({ hole = { path = "src/d.py", line = 2, column = 1 } }), 3, { { file = "src/d.py", line = 2, column = 1 } }))
+      save_a_file()
+      S.wait(function() return next_step.remembered() == nil end)
+      -- a later save whose next is step 2's check (as if it were run again) runs nothing
+      now_says(status({ check = { sequence = "aggregate", root = "Workout", step = 2 } }))
+      vim.cmd("silent write")
+      vim.wait(300)
+      assert.equals(0, #checks(log))
+    end)
+
+    it("a stop from the status on a save forgets the step and says nothing", function()
+      apply_from_code(hole)
+      S.wait(function() return next_step.remembered() ~= nil end)
+      local said = #messages
+      now_says({ stop = "no root here" })
+      save_a_file()
+      S.wait(function() return next_step.remembered() == nil end)
+      assert.equals(said, #messages)
+    end)
+
+    it("an apply on another root leaves the first root's step remembered", function()
+      local client = apply_from_code(hole)
+      S.wait(function() return next_step.remembered("Workout") ~= nil end)
+      next_step.after_apply(client, { root = "Other", flow = "aggregate", step = 1, trusted = true }, 1)
+      assert.is_not_nil(next_step.remembered("Workout"))
+      assert.is_not_nil(next_step.remembered("Other"))
+    end)
+
+    it("a form's step is the step next points at when two steps share a generator", function()
+      local payload = status({ form = { generator = "persistence", given = { root = "Workout" } } })
+      local steps = payload.flows[1].steps
+      steps[1].status, steps[1].enter = "partial", { form = { generator = "persistence", given = { root = "Workout" } } }
+      steps[2].status = "waits"
+      steps[2].enter = { form = { generator = "persistence", given = { root = "Workout" } } }
+      vim.o.columns = 80
+      local client = start({
+        ["spellbook.status"] = payload,
+        ["spellbook.generators"] = generators, ["spellbook.plan"] = plan, ["spellbook.apply"] = applied(hole),
+      })
+      next_step.run(client, "Workout")
+      S.wait(function() return #S.floats() == 1 end)
+      S.press(vim.api.nvim_win_get_buf(S.floats()[1]), "<CR>")
+      S.wait(function() return next_step.remembered() ~= nil end)
+      assert.equals(1, next_step.remembered().step)
     end)
 
     it("a save with nothing remembered asks nothing", function()
