@@ -46,7 +46,7 @@ describe("sorcerer.keys", function()
   it("binds the common keys and each product's group under <leader>m", function()
     sorcerer.setup(both)
     -- common: f fix this, g generate, n conjure (do the next step), u undo the last change
-    for _, key in ipairs({ "f", "g", "m", "n", "u", "cn", "ct", "cu", "cw", "bg", "bf", "bk", "bs", "bh", "bm" }) do
+    for _, key in ipairs({ "f", "g", "m", "n", "u", "cn", "ct", "cu", "cw", "bg", "bf", "bk", "bs", "bh", "bm", "bn" }) do
       assert.is_true(bound("<leader>m" .. key), key)
     end
     assert.is_true(bound("<leader>mn", "v"))
@@ -54,7 +54,7 @@ describe("sorcerer.keys", function()
     assert.equals("<leader>mn", keys.lhs("next_step"))
     assert.equals("<leader>mbs", keys.lhs("spellbook_sync"))
     assert.equals("<leader>mct", keys.lhs("conjure_try_again"))
-    assert.equals(23, #keys.bound())
+    assert.equals(24, #keys.bound())
     -- no key is said "sorcerer: …"; the descriptions are plain
     assert.equals("try the change again with more effort", vim.fn.maparg("<leader>mct", "n", false, true).desc)
     assert.equals("generate…", vim.fn.maparg("<leader>mg", "n", false, true).desc)

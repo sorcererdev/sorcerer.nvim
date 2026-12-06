@@ -175,6 +175,7 @@ product's name.
 | `<leader>mbs` | sync regions (`:Spellbook sync`) | spellbook |
 | `<leader>mbh` | list holes: `:Spellbook holes`, the open holes into the quickfix list | spellbook |
 | `<leader>mbm` | the status buffer (`:Spellbook status`), as `<leader>mm` | spellbook |
+| `<leader>mbn` | the next step of the aggregate in this file: the same as the code lens's first line (needs the 0.17 server) | spellbook |
 | `<leader>mbt` `<leader>mbT` `<leader>mbj` `<leader>mbr` | run the tests here, run this file's tests, go to the tests, show or hide the results: as `<leader>mt` `mT` `mj` `mr` | spellbook |
 | **lackey** | | |
 | `<leader>mla` | do this, or send your answer to a question (as `<leader>ma`) | lackey |
@@ -200,12 +201,28 @@ undo = false, spellbook_check = "bc" }`; `keys = false` binds none. The names ar
 `generate`, `status`, `next_step`, `undo`, `why`, `stop`, `scry_why`, `scry_review`, `scry_dismiss`,
 `scry_list`, `scry_code`, `conjure_next`, `conjure_try_again`, `conjure_undo`, `conjure_why`,
 `spellbook_generate`, `spellbook_fix`, `spellbook_check`, `spellbook_sync`, `spellbook_holes`,
-`spellbook_status`,
+`spellbook_status`, `spellbook_next`,
 `lackey_do`, `lackey_question`, `lackey_stop`, `lackey_diff`, `lackey_undo`, `lackey_journal`, `lackey_open_answer`,
 `lackey_dismiss`, `lackey_label` and `lackey_task`. A key you have already mapped is never overwritten: it is
 skipped and `:checkhealth sorcerer` lists it, as it lists a name that is not one of these (the
 names changed when the keys were grouped by product; the sorcerer CHANGELOG has the old → new
 table).
+
+**The next step, on the aggregate's own line.** In a file that holds an aggregate root, a code lens
+sits on the line of the root's type and says where the root stands in its sequence (`Aggregate:
+2 of 4 done · Persistence: 2 holes open`). A second lens, `steps`, opens the status buffer. Run the
+lens (with the cursor on its line, `vim.lsp.codelens.run()`) or press `<leader>mbn` anywhere in the
+file: the plugin asks the server's status again and does what it says comes next: the generator's
+form with the root filled in, the file or the first open hole, the step's check (the lens is
+drawn again after it), or a sentence. The first light-bulb action of the line does the same. A form
+you open this way that leaves holes is remembered: the next save checks the step once its holes
+are filled (a save of anything else never runs a check), and when the apply leaves no hole in a
+trusted project the check runs at once. Neovim 0.12 switches the lens on with
+`vim.lsp.codelens.enable`; on 0.10 and 0.11 the plugin asks for it on entering a buffer, on a save
+and on leaving insert mode. It all needs the spellbook 0.17 server (an older one gets no lens, and
+`<leader>mbn` says `spellbook: this needs spellbook 0.17`). The generator list also says where each
+generator stands (`Aggregate step 2`, `starts Aggregate (3 steps)`), and a plan's notes
+(`This starts Aggregate`) show above its files.
 
 `:Spellbook check [file…]` runs `spellbook check --json` in the project root (on the named
 files, or the whole project) and fills the quickfix list (opened when there are findings, else

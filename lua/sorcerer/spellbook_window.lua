@@ -207,7 +207,7 @@ function M.open(client, o)
     local named = o.generator and vim.tbl_filter(function(g) return g.id == o.generator end, generators)[1]
     if o.generator and not named then return say(("spellbook: no generator named %s"):format(o.generator), vim.log.levels.WARN) end
     local state = {
-      client = client, root = root, here = here, from_status = o.from_status,
+      client = client, root = root, here = here, from_status = o.from_status, from_code = o.from_code,
       generators = recent.order(root, generators), query = "", selected = 1,
       changes = 0, shown = -1, timer = assert(vim.uv.new_timer()),
       bufs = {}, wins = {}, group = vim.api.nvim_create_augroup("sorcerer_spellbook_window", { clear = true }),
@@ -263,7 +263,7 @@ local function list_lines(state)
   for i = state.first, last do
     local generator = state.matches[i]
     local id = generator.id .. string.rep(" ", id_width + 2 - #generator.id)
-    table.insert(lines, (i == state.selected and "▸ " or "  ") .. id .. " " .. (generator.summary or ""))
+    table.insert(lines, (i == state.selected and "▸ " or "  ") .. id .. " " .. (generator.summary or "") .. (generator.in_sequence and (" · " .. generator.in_sequence) or ""))
   end
   return lines
 end
@@ -985,7 +985,7 @@ apply = function(state)
   if state.stop then return say(state.stop, vim.log.levels.WARN) end
   if not state.plan then return end
   M.close()
-  spellbook.apply_generation(state.client, state.plan, function() recent.remember(state.root, state.generator.id) end, state.from_status)
+  spellbook.apply_generation(state.client, state.plan, function() recent.remember(state.root, state.generator.id) end, state.from_status, state.from_code)
 end
 
 -- C-o: the plan in the full review float (every new file's text, every hunk), on top of the
@@ -996,7 +996,7 @@ full_review = function(state)
   local plan, opened_from = state.plan, vim.api.nvim_get_current_win()
   require("sorcerer.spellbook_plan").show(plan, function()
     M.close()
-    spellbook.apply_generation(state.client, plan, function() recent.remember(state.root, state.generator.id) end, state.from_status)
+    spellbook.apply_generation(state.client, plan, function() recent.remember(state.root, state.generator.id) end, state.from_status, state.from_code)
   end, nil, function()
     if not state.closed and vim.api.nvim_win_is_valid(opened_from) then vim.api.nvim_set_current_win(opened_from) end
   end)

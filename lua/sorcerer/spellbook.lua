@@ -37,6 +37,7 @@ function M.attach(buf)
       ["spellbook.fix"] = function(cmd, ctx) M.fix(cmd.arguments and cmd.arguments[1], ctx) end,
       ["spellbook.model"] = function(cmd, ctx) M.model(cmd.arguments and cmd.arguments[1], ctx) end,
       ["spellbook.open"] = function(cmd, ctx) M.open_step(cmd.arguments, ctx) end,
+      ["spellbook.next"] = function(cmd, ctx) M.next_step(cmd.arguments, ctx) end,
     },
   }, require("sorcerer.spellbook_tests").client_config()), { bufnr = buf })
 end
@@ -435,7 +436,7 @@ end
 -- a generation (no FIXED) the buffers it landed in are saved when they were clean before, as the
 -- server wrote the changed files no buffer holds: the project builds at once. A fix's and a
 -- sync's buffers stay modified, for you to look at. FIXED: see finish.
-local function apply(client, plan, fixed, applied, from_status)
+local function apply(client, plan, fixed, applied, from_status, from_code)
   local root = client.config.root_dir
   local unsaved = unsaved_before(root, plan)
   command(client, "spellbook.apply", from_status and { plan.id, { open_first_hole = false } } or { plan.id }, function(reply)
@@ -449,6 +450,7 @@ local function apply(client, plan, fixed, applied, from_status)
     require("sorcerer.spellbook_status").after_apply(client, {
       from = from_status, holes_left = holes_to_fill(reply.holes), wrote = first_written(reply),
     })
+    if from_code then require("sorcerer.spellbook_next").after_apply(client, from_code, holes_to_fill(reply.holes)) end
   end)
 end
 
@@ -456,8 +458,8 @@ end
 -- runs once the server applied it (not on a stop). FROM_STATUS (`{ root, flow, step, trusted }`,
 -- or `{ start = true }`), when the window was opened from the status buffer, is reported back to
 -- it (spellbook_status.lua); an apply started there opens no file and starts no hole session.
-function M.apply_generation(client, plan, applied, from_status)
-  apply(client, plan, nil, applied, from_status)
+function M.apply_generation(client, plan, applied, from_status, from_code)
+  apply(client, plan, nil, applied, from_status, from_code)
 end
 
 -- the narrowest screen the window opens on; a narrower one gets the prompt chain
@@ -481,16 +483,16 @@ local without_sequences = M.without_sequences
 
 -- Open the window, or on a narrow screen the prompts, on the generator NAMED (nil asks which)
 -- with GIVEN, the inputs already answered (`{ name = value }`).
-local function new_with(client, named, given, from_status)
+local function new_with(client, named, given, from_status, from_code)
   if window_opens(client) then
-    return require("sorcerer.spellbook_window").open(client, { generator = named, given = given, from_status = from_status })
+    return require("sorcerer.spellbook_window").open(client, { generator = named, given = given, from_status = from_status, from_code = from_code })
   end
   command(client, "spellbook.generators", {}, function(listed)
     local generators = without_sequences(listed)
     local function with(generator)
       ask_inputs(client, generator, given, function(values)
         make_plan(client, generator, values, false, function(plan)
-          require("sorcerer.spellbook_plan").show(plan, function() apply(client, plan, nil, nil, from_status) end)
+          require("sorcerer.spellbook_plan").show(plan, function() apply(client, plan, nil, nil, from_status, from_code) end)
         end)
       end)
     end
@@ -502,7 +504,7 @@ local function new_with(client, named, given, from_status)
     if #generators == 0 then return say("spellbook: this project has no generators", vim.log.levels.WARN) end
     vim.ui.select(generators, {
       prompt = "Generator",
-      format_item = function(g) return g.name .. " — " .. g.summary end,
+      format_item = function(g) return g.name .. " — " .. g.summary .. (g.in_sequence and (" · " .. g.in_sequence) or "") end,
     }, function(generator)
       if generator then with(generator) end
     end)
@@ -535,7 +537,18 @@ function M.open_step(arguments, ctx)
   local client = (ctx and ctx.client_id and vim.lsp.get_client_by_id(ctx.client_id)) or M.client_here()
   if not client then return say("spellbook: open a file in the project first", vim.log.levels.WARN) end
   if type(generator) ~= "string" then return say("spellbook: the action names no generator", vim.log.levels.WARN) end
-  new_with(client, generator, given, ctx and ctx.from_status)
+  new_with(client, generator, given, ctx and ctx.from_status, ctx and ctx.from_code)
+end
+
+-- The code lens, the first code action and `<leader>mbn` (the server's `spellbook.next`): do the
+-- next step of a root (spellbook_next.lua). ARGUMENTS is `{ root, what }`: the root as a root
+-- input takes it, and `"status"` for the lens that opens the root's steps. CTX is the lens's or
+-- the code action's.
+-- Example: `{ "Workout" }` does what the status of Workout says comes next.
+function M.next_step(arguments, ctx)
+  local client = (ctx and ctx.client_id and vim.lsp.get_client_by_id(ctx.client_id)) or M.client_here()
+  if not client then return say("spellbook: open a file in the project first", vim.log.levels.WARN) end
+  require("sorcerer.spellbook_next").run(client, arguments and arguments[1], arguments and arguments[2])
 end
 
 -- ---- :Spellbook fix ----
@@ -762,6 +775,7 @@ end
 -- OPTS is the `spellbook` table of setup.
 function M.setup(o)
   opts = o
+  require("sorcerer.spellbook_next").setup()
   vim.api.nvim_create_user_command("Spellbook", function(c)
     local sub = table.remove(c.fargs, 1)
     if sub == "new" then return M.new(c.fargs) end

@@ -59,6 +59,11 @@ def read():
     return msg
 
 
+# messages that arrived while the server waited for an answer (a save, as the real server does not
+# wait): handled once the main loop is back
+queued = []
+
+
 def send(msg):
     body = json.dumps(msg).encode()
     sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
@@ -169,6 +174,7 @@ def on_save(uri):
         reply = read()
         if reply.get("id") == "srv-1" and "method" not in reply:
             break
+        queued.append(reply)
     if draws_working:
         working([{"uri": uri, "line": 0, "text": "\u27f3 scry: reviewing\u2026"}])
     progress({"kind": "begin", "title": "scry", "message": "reviewing 2 units"})
@@ -183,7 +189,7 @@ def on_save(uri):
 
 
 while True:
-    msg = read()
+    msg = queued.pop(0) if queued else read()
     method = msg.get("method")
     if method is None:
         continue  # the client's answer to a server request
@@ -209,6 +215,7 @@ while True:
                 answer = read()
                 if answer.get("id") == "srv-edit" and "method" not in answer:
                     break
+                queued.append(answer)
         if method == "workspace/executeCommand" and msg["params"]["command"] == "lackey.goToQuestion" and canned("window_showDocument.json"):
             send({"jsonrpc": "2.0", "id": "srv-show", "method": "window/showDocument", "params": canned("window_showDocument.json")})
         send({"jsonrpc": "2.0", "id": msg["id"], "result": reply_for(method, msg["params"])})

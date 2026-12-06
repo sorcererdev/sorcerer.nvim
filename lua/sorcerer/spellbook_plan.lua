@@ -19,12 +19,14 @@ end
 -- (or "" when the server did not say); the sections: each new file's `{ path, first_row
 -- (0-based row of its first line), text }`; and the (0-based) rows of a diff's added and removed
 -- lines, `{ [row] = "DiffAdd" | "DiffDelete" }`. PLAN is the server's reply.
+-- The plan's notes (a generator's, such as `This starts Aggregate`) come first, one line each.
 -- Example: a changed file with `+3 -1` is the row `~ close_table.py (+3 −1)`, then under
 -- `── close_table.py ──` its hunks; a file whose owned region changes names it,
 -- `~ commands/mod.rs (region modules: +1 −0)` (`(region ports: set up, 2 items)` for a sync that
 -- sets one up).
 function M.lines(plan)
   local lines, lit, sections, diff = {}, {}, {}, {}
+  for _, note in ipairs(plan.notes or {}) do table.insert(lines, note) end
   for _, file in ipairs(plan.files) do
     if file.status == "skipped" then
       table.insert(lines, ("= %s (exists, skipped)"):format(file.path))
